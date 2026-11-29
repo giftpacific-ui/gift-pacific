@@ -19,7 +19,7 @@ export const isTemplateCategory = (v: unknown): v is TemplateCategory => typeof 
 export const TEMPLATE_LIMITS = { name: 120, subject: 200, textBody: 100_000, htmlBody: 200_000 } as const;
 
 /** The ONLY placeholders a template may use. Anything else is refused at save time and again before a campaign uses the template. */
-export const SUPPORTED_TEMPLATE_VARIABLES = ["customerName", "firstName", "email", "storeName", "unsubscribeUrl"] as const;
+export const SUPPORTED_TEMPLATE_VARIABLES = ["customerName", "firstName", "email", "storeName", "unsubscribeUrl", "cartItems", "recoveryUrl"] as const;
 export type TemplateVariable = (typeof SUPPORTED_TEMPLATE_VARIABLES)[number];
 const SUPPORTED = new Set<string>(SUPPORTED_TEMPLATE_VARIABLES);
 

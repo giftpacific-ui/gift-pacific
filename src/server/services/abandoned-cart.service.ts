@@ -32,7 +32,33 @@ type CandidateRow = { id: string; lastActivity: Date };
  *  - a signed-in customer with an order placed at/after that last activity is converted, not abandoned.
  * Guest carts (no user) are included: no order can be linked to them, and no identity is stored.
  */
-function abandonedCte(cutoff: Date, oldest: Date) {
+/** `reminder`: only carts with NO reminder for the current abandonment ("none"), or whose current-abandonment reminder is in that state. */
+export type ReminderSqlFilter = "none" | "pending" | "sent" | "failed" | "skipped";
+export type AbandonedFilters = { search?: string | null; audience?: "all" | "customer" | "guest"; reminder?: ReminderSqlFilter | null };
+
+// Fixed constants (never user input), so they may be inlined as SQL literals: the column is an enum, a bound text parameter would not compare.
+const REMINDER_STATUS_SQL: Record<Exclude<ReminderSqlFilter, "none">, string> = { pending: "'PENDING','QUEUED'", sent: "'SENT'", failed: "'FAILED'", skipped: "'SKIPPED'" };
+
+/** Escapes LIKE wildcards so admin search text is matched literally. */
+const likePattern = (text: string) => `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+
+function filterSql(f: AbandonedFilters | undefined) {
+  const parts: Prisma.Sql[] = [];
+  if (f?.audience === "customer") parts.push(Prisma.sql`a."userId" IS NOT NULL`);
+  if (f?.audience === "guest") parts.push(Prisma.sql`a."userId" IS NULL`);
+  const q = typeof f?.search === "string" ? f.search.trim().slice(0, 100) : "";
+  if (q) parts.push(Prisma.sql`EXISTS (SELECT 1 FROM "User" u WHERE u."id" = a."userId" AND (u."email" ILIKE ${likePattern(q)} OR u."name" ILIKE ${likePattern(q)}))`);
+  if (f?.reminder) {
+    // The reminder of THIS abandonment: its event key is "ac:<cartId>:<last activity in epoch ms>" (see abandonedCartEventKey). timestamp(3) is exact in ms.
+    const key = Prisma.sql`'ac:' || a."id" || ':' || (ROUND(EXTRACT(EPOCH FROM a."lastActivity") * 1000)::bigint)::text`;
+    const status = f.reminder === "none" ? Prisma.empty : Prisma.sql` AND r."status" IN (${Prisma.raw(REMINDER_STATUS_SQL[f.reminder])})`;
+    const exists = Prisma.sql`EXISTS (SELECT 1 FROM "RecoveryEmail" r WHERE r."kind" = 'ABANDONED_CART' AND r."step" = 1 AND r."eventKey" = ${key}${status})`;
+    parts.push(f.reminder === "none" ? Prisma.sql`NOT ${exists}` : exists);
+  }
+  return parts.length ? Prisma.sql` AND ${Prisma.join(parts, " AND ")}` : Prisma.empty;
+}
+
+function abandonedCte(cutoff: Date, oldest: Date, filters?: AbandonedFilters) {
   return Prisma.sql`
     WITH activity AS (
       SELECT c."id" AS "id", c."userId" AS "userId", MAX(ci."updatedAt") AS "lastActivity"
@@ -47,7 +73,7 @@ function abandonedCte(cutoff: Date, oldest: Date) {
       WHERE NOT (
         a."userId" IS NOT NULL
         AND EXISTS (SELECT 1 FROM "Order" o WHERE o."userId" = a."userId" AND o."createdAt" >= a."lastActivity")
-      )
+      )${filterSql(filters)}
     )`;
 }
 
@@ -99,4 +125,28 @@ export async function listAbandonedCarts(hours: number, page = 1, pageSize = 20)
     });
   }
   return { carts, total, page: safePage, pageCount: Math.ceil(total / pageSize) };
+}
+
+/**
+ * Read-only: abandoned carts matching the SQL-level filters (search by customer name / e-mail, customer / guest, reminder state), newest first, with the TOTAL that
+ * match. `limit`/`offset` page through ALL of them: nothing is capped or hidden.
+ */
+export async function findAbandonedCandidates(hours: number, filters: AbandonedFilters = {}, paging: { limit: number; offset?: number } = { limit: 20 }) {
+  const now = Date.now();
+  const cte = abandonedCte(new Date(now - hours * 3600_000), new Date(now - MAX_AGE_DAYS * 86_400_000), filters);
+  const [countRows, rows] = await Promise.all([
+    prisma.$queryRaw<{ total: number }[]>(Prisma.sql`${cte} SELECT COUNT(*)::int AS "total" FROM abandoned`),
+    prisma.$queryRaw<CandidateRow[]>(Prisma.sql`${cte} SELECT "id", "lastActivity" FROM abandoned ORDER BY "lastActivity" DESC, "id" ASC LIMIT ${paging.limit} OFFSET ${paging.offset ?? 0}`),
+  ]);
+  return { total: countRows[0]?.total ?? 0, rows };
+}
+
+/** Every matching cart, read in fixed-size chunks (for the views that need a per-cart verdict, e.g. "Eligible"). Read-only. */
+export async function* scanAbandonedCandidates(hours: number, filters: AbandonedFilters = {}, chunk = 100): AsyncGenerator<CandidateRow[]> {
+  for (let offset = 0; ; offset += chunk) {
+    const { rows } = await findAbandonedCandidates(hours, filters, { limit: chunk, offset });
+    if (rows.length === 0) return;
+    yield rows;
+    if (rows.length < chunk) return;
+  }
 }

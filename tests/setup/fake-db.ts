@@ -24,7 +24,8 @@ const RELATIONS: Record<string, Record<string, Rel>> = {
   emailCampaign: { recipients: { kind: "many", target: "emailCampaignRecipient", fk: "campaignId" } }, // Prompt 12: `recipients: { some }` in the due-campaign selection
   // P12-UI-01: the contacts admin list filters on `consents: { some }` / `suppressions: { some }` (the Prisma relations of EmailContact).
   emailContact: { consents: { kind: "many", target: "marketingConsent", fk: "contactId" }, suppressions: { kind: "many", target: "emailSuppression", fk: "contactId" } },
-  cart: { items: { kind: "many", target: "cartItem", fk: "cartId" } },
+  incompleteCheckout: { recoveryEmails: { kind: "many", target: "recoveryEmail", fk: "incompleteCheckoutId" } }, // P14: the reminder list filters on `recoveryEmails: { some | none }`
+  cart: { items: { kind: "many", target: "cartItem", fk: "cartId" }, user: { kind: "one", target: "user", fk: "userId" } }, // P13: the admin list reads the cart owner
   cartItem: {
     product: { kind: "one", target: "product", fk: "productId" },
     variant: { kind: "one", target: "productVariant", fk: "variantId" },
@@ -216,7 +217,7 @@ const DEFAULTS: Record<string, () => Row> = {
   emailTemplate: () => ({ category: "MARKETING", htmlBody: null, isActive: true, createdById: null }),
   emailCampaign: () => ({ description: null, status: "DRAFT", templateId: null, htmlBody: null, senderName: null, senderEmail: null, scheduledAt: null, startedAt: null, completedAt: null, cancelledAt: null, failureReason: null, recipientCount: 0, sentCount: 0, failedCount: 0, skippedCount: 0, createdById: null }),
   emailCampaignRecipient: () => ({ status: "PENDING", skipReason: null, emailJobId: null, consentId: null, queuedAt: null, sentAt: null, errorCode: null }),
-  recoveryEmail: () => ({ step: 1, incompleteCheckoutId: null, cartId: null, status: "PENDING", skipReason: null, emailJobId: null, consentId: null, queuedAt: null, sentAt: null, errorCode: null }),
+  recoveryEmail: () => ({ step: 1, incompleteCheckoutId: null, cartId: null, status: "PENDING", skipReason: null, emailJobId: null, consentId: null, queuedAt: null, sentAt: null, sendClaimedAt: null, errorCode: null }),
   incompleteCheckout: () => ({ orderId: null, convertedAt: null, expiredAt: null, userId: null, email: null, phone: null, phoneNorm: null, customerName: null, shippingAddress: null, deliveryZone: null, couponCode: null, checkoutKey: null, currency: "BDT" }),
 };
 
@@ -259,6 +260,11 @@ export class FakeDb {
   private lock: Promise<void> = Promise.resolve();
   /** Every status of every `order` update, for assertions. */
   log: string[] = [];
+  /**
+   * The DATABASE clock (PostgreSQL `clock_timestamp()`), used by the raw recovery-claim statements below. It is independent of any application `now` handed to a
+   * service: tests set it to prove that only the database clock decides whether a send claim is fresh. Defaults to the real time.
+   */
+  databaseClock: () => Date = () => new Date();
 
   [key: string]: any;
 
@@ -563,6 +569,15 @@ export class FakeDb {
       this.rateBuckets.set(k, n);
       return [{ count: n }];
     }
+    // P14 in-flight check (guard service, hasOtherKindSendInFlight). values: contactId, other kind, stale window in ms. The cutoff is computed from the DATABASE clock.
+    if (sql.includes('"RecoveryEmail"') && sql.includes('"sendClaimedAt" >=') && sql.includes("clock_timestamp()")) {
+      const [contactId, kind, staleMs] = values as [string, string, number];
+      const cutoff = this.databaseClock().getTime() - Number(staleMs);
+      return this.tables.recoveryEmail
+        .filter((r) => r.contactId === contactId && r.kind === kind && r.status === "QUEUED" && r.sendClaimedAt instanceof Date && r.sendClaimedAt.getTime() >= cutoff)
+        .slice(0, 1)
+        .map((r) => ({ id: r.id }));
+    }
     throw new Error("fake-db: unsupported raw query");
   }
 
@@ -570,9 +585,17 @@ export class FakeDb {
    * Advisory locks (`SELECT pg_advisory_xact_lock(...)`) are no-ops here: this double already runs transactions one at a time.
    * Real lock behaviour is NOT proven by tests that use this double (see tests/integration for the real-database checks).
    */
-  async $executeRaw(strings: TemplateStringsArray) {
+  async $executeRaw(strings: TemplateStringsArray, ...values: unknown[]) {
     await Promise.resolve();
-    if (strings.join("?").includes("pg_advisory_xact_lock")) return 0;
+    const sql = strings.join("?");
+    if (sql.includes("pg_advisory_xact_lock")) return 0;
+    // P14 send claim (guard service, claimRecoverySend). values: row id. Stamps the DATABASE clock, only on a QUEUED row.
+    if (sql.includes('UPDATE "RecoveryEmail"') && sql.includes('"sendClaimedAt" =') && sql.includes("clock_timestamp()")) {
+      const at = this.databaseClock();
+      const rows = this.tables.recoveryEmail.filter((r) => r.id === values[0] && r.status === "QUEUED");
+      for (const r of rows) { r.sendClaimedAt = new Date(at.getTime()); r.updatedAt = new Date(at.getTime()); }
+      return rows.length;
+    }
     throw new Error("fake-db: unsupported raw statement");
   }
 

@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/auth/current-user";
 import { toUserMessage } from "@/lib/errors";
 import { adminRetryEmailJobs, type RetryJobResult } from "@/server/services/admin-email-queue.service";
-import { adminSendAbandonedCartReminders } from "@/server/services/abandoned-cart-email.service";
+import { adminListEligibleCartIds, adminSendAbandonedCartReminders } from "@/server/services/abandoned-cart-email.service";
 
 /**
  * Server actions for the two admin-triggered sending actions that are not campaigns: manual Retry of selected e-mail jobs, and abandoned-cart reminders.
@@ -27,15 +27,27 @@ export async function retryEmailJobsAction(jobIds: unknown): Promise<QueueAction
   }
 }
 
-export async function sendAbandonedCartRemindersAction(cartIds: unknown, hours: unknown): Promise<QueueActionResult<{ queued: number; sent: number; waiting: number; skipped: { cartId: string; reason: string; label: string }[] }>> {
+export async function sendAbandonedCartRemindersAction(cartIds: unknown, hours: unknown, templateId?: unknown): Promise<QueueActionResult<{ queued: number; sent: number; waiting: number; skipped: { cartId: string; reason: string; label: string }[] }>> {
   const admin = await requireAdmin();
   try {
-    const res = await adminSendAbandonedCartReminders(admin.id, { cartIds, hours });
+    const res = await adminSendAbandonedCartReminders(admin.id, { cartIds, hours, templateId });
     if (!res.ok) return { success: false, message: res.message, code: res.code };
     revalidatePath("/admin/abandoned-carts");
     revalidatePath("/admin/email-marketing/queue");
     return { success: true, message: res.message, queued: res.queued, sent: res.delivery?.sent ?? 0, waiting: res.delivery?.waiting ?? 0, skipped: res.skipped };
   } catch (error) {
     return { success: false, message: toUserMessage(error, "The reminders could not be sent. Check the carts before trying again.", "abandoned-cart.send") };
+  }
+}
+
+/** Read-only: the ids of the eligible carts for the current period and search, for "Select all eligible". Sends nothing; the send action checks every cart again. */
+export async function selectEligibleCartsAction(hours: unknown, search: unknown): Promise<QueueActionResult<{ ids: string[]; eligible: number; limit: number }>> {
+  const admin = await requireAdmin();
+  try {
+    const res = await adminListEligibleCartIds(admin.id, { hours, search });
+    if (!res.ok) return { success: false, message: res.message, code: res.code };
+    return { success: true, message: `${res.eligible} eligible cart(s).`, ids: res.ids, eligible: res.eligible, limit: res.limit };
+  } catch (error) {
+    return { success: false, message: toUserMessage(error, "The eligible carts could not be listed.", "abandoned-cart.select") };
   }
 }

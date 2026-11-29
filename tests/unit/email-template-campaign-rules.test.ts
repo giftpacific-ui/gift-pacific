@@ -69,7 +69,7 @@ test("rendering is a single safe pass: values are escaped, cleaned and never re-
   assert.ok(out.textBody.endsWith("<{{customerName}}>"), "a value that looks like a placeholder is left as text");
   assert.equal(renderEmailTemplate({ subject: "{{a}} {{firstName}}", textBody: "t" }, {}).ok, false, "unsupported variable is refused at render");
   assert.equal((renderEmailTemplate({ subject: "x{{firstName}}y", textBody: "t" }, {}) as { subject: string }).subject, "xy", "missing value = empty");
-  assert.deepEqual([...SUPPORTED_TEMPLATE_VARIABLES].sort(), ["customerName", "email", "firstName", "storeName", "unsubscribeUrl"]);
+  assert.deepEqual([...SUPPORTED_TEMPLATE_VARIABLES].sort(), ["cartItems", "customerName", "email", "firstName", "recoveryUrl", "storeName", "unsubscribeUrl"]);
 });
 
 test("pagination refuses bad numbers instead of clamping", () => {

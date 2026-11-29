@@ -27,6 +27,7 @@ import {
 import { logServerInfo, logServerWarning } from "@/lib/logger";
 import { CAMPAIGN_JOB_KIND } from "@/lib/email/campaign-dispatch-rules";
 import { RECOVERY_JOB_KIND } from "@/lib/email/recovery-rules";
+import { INCOMPLETE_CHECKOUT_JOB_KIND } from "@/lib/email/incomplete-checkout-recovery-rules";
 import { stripDesignMarker } from "@/lib/email/designer/marker";
 import type { ListUnsubscribeHeaders } from "@/lib/email/list-unsubscribe";
 import {
@@ -34,6 +35,7 @@ import {
   reconcileSendingCampaigns,
   syncCampaignAfterJob,
 } from "@/server/services/email-campaign-delivery.service";
+import { releaseRecoverySendClaim } from "@/server/services/incomplete-checkout-guard.service";
 import {
   gateRecoveryJobBeforeSend,
   reconcileQueuedRecoveryEmails,
@@ -286,7 +288,8 @@ export async function deliverEmailJob(
     // queued = not sent). Every job of another kind passes through exactly as before; a "campaign"-labelled job without a recipient row is blocked (fail closed).
     const isCampaign = job.kind === CAMPAIGN_JOB_KIND;
     // Abandoned-cart reminders are marketing/recovery e-mail too: they get the same fail-closed gate (consent, suppression, unsubscribe link and headers).
-    const isRecovery = job.kind === RECOVERY_JOB_KIND;
+    // P14: incomplete-checkout reminders are the same kind of e-mail and go through the very same gate (it branches on the recovery row's kind).
+    const isRecovery = job.kind === RECOVERY_JOB_KIND || job.kind === INCOMPLETE_CHECKOUT_JOB_KIND;
     const sync = async () => {
       if (isCampaign) await syncCampaignAfterJob(jobId, { db, now });
       else if (isRecovery) await syncRecoveryAfterJob(jobId, { db, now });
@@ -379,6 +382,7 @@ export async function deliverEmailJob(
         `SMTP setup problem (${result.code}); e-mail kept queued`,
         { jobId, kind: job.kind, code: result.code },
       );
+      if (isRecovery) await releaseRecoverySendClaim(jobId, db); // P14: the job waits again, so it no longer holds the contact against the other kind
       return "deferred";
     }
     const delay = nextEmailRetryDelayMs(job.attempts);
@@ -412,6 +416,7 @@ export async function deliverEmailJob(
         retryInSeconds: Math.round(delay / 1000),
       },
     );
+    if (isRecovery) await releaseRecoverySendClaim(jobId, db); // P14: see above
     return "retry_scheduled";
   } catch (error) {
     // Unexpected (database hiccup, bug). Release the claim; the error text is NOT stored or logged (only its class).

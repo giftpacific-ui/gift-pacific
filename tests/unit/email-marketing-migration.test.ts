@@ -13,6 +13,10 @@ const schema = readFileSync(new URL("schema.prisma", root), "utf8");
 const DIR = "20261201000000_email_marketing_architecture_p07";
 const raw = readFileSync(new URL(`migrations/${DIR}/migration.sql`, root), "utf8");
 const sql = raw.split("\n").filter((l) => !l.trim().startsWith("--")).join("\n");
+// P14 follow-up (cross-kind send claim): the ONLY migration allowed after P07, and the only one that may add a column to a P07 table (see recovery-send-claim-migration.test.ts).
+const FOLLOW_UP_DIR = "20261202000000_recovery_send_claim_p14";
+const followUpSql = readFileSync(new URL(`migrations/${FOLLOW_UP_DIR}/migration.sql`, root), "utf8").split("\n").filter((l) => !l.trim().startsWith("--")).join("\n");
+const followUpColumns = (table: string) => [...followUpSql.matchAll(new RegExp(`ALTER TABLE "${table}" ADD COLUMN "(\\w+)" ([^;]*);`, "g"))].map((m) => ({ name: m[1], def: m[2] }));
 
 const NEW_MODELS = ["EmailContact", "MarketingConsent", "EmailSuppression", "EmailTemplate", "EmailCampaign", "EmailCampaignRecipient", "RecoveryEmail"] as const;
 const NEW_ENUMS = ["EmailContactSource", "MarketingConsentSource", "MarketingUnsubscribeSource", "EmailSuppressionReason", "EmailTemplateCategory", "EmailCampaignStatus", "EmailDeliveryStatus", "RecoveryEmailKind"] as const;
@@ -40,11 +44,11 @@ const table = (name: string) => {
   return m[1];
 };
 
-test("migration exists, sorts after the courier migrations, and the lock file is untouched", () => {
+test("migration exists, sorts after the courier migrations, is followed only by the known P14 follow-up, and the lock file is untouched", () => {
   const dirs = readdirSync(new URL("migrations/", root)).filter((d) => /^\d{14}_/.test(d)).sort();
   assert.ok(dirs.includes(DIR));
   assert.ok(DIR > "20261130000000_courier_consignment_unique");
-  assert.equal(dirs.at(-1), DIR);
+  assert.deepEqual(dirs.slice(dirs.indexOf(DIR) + 1), [FOLLOW_UP_DIR], "nothing but the P14 follow-up comes after P07");
   assert.match(readFileSync(new URL("migrations/migration_lock.toml", root), "utf8"), /provider = "postgresql"/);
 });
 
@@ -72,11 +76,19 @@ test("every scalar schema field of the new models is a column with matching null
     const fields = scalars(name);
     assert.ok(fields.length >= 5, name);
     for (const f of fields) {
+      if (followUpColumns(name).some((c) => c.name === f.name)) continue; // checked below, against the follow-up migration
       const col = t.match(new RegExp(`^\\s+"${f.name}" ([^\\n]*)$`, "m"));
       assert.ok(col, `${name}.${f.name} is a column`);
       assert.equal(!/NOT NULL/.test(col[1]), f.optional, `${name}.${f.name} nullability`);
     }
     const cols = [...t.matchAll(/^\s+"(\w+)" [A-Z"]/gm)].map((m) => m[1]);
+    // Columns added to this table by the P14 follow-up migration count too (and must match the schema's nullability like any other).
+    for (const added of followUpColumns(name)) {
+      const f = fields.find((x) => x.name === added.name);
+      assert.ok(f, `${name}.${added.name} (follow-up) is in the schema`);
+      assert.equal(!/NOT NULL/.test(added.def), f.optional, `${name}.${added.name} nullability`);
+      cols.push(added.name);
+    }
     assert.deepEqual(cols.sort(), fields.map((f) => f.name).sort(), `${name} columns == schema fields`);
   }
 });

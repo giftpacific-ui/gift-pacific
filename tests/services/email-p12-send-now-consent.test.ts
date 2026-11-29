@@ -475,7 +475,8 @@ test("only the existing campaign dispatcher can enqueue; the ONLY direct SMTP ca
   const src = walk("src").filter((f) => /\.(ts|tsx)$/.test(f)).map((f) => f.replaceAll("\\", "/"));
   const callers = src.filter((f) => !f.endsWith("email-queue.service.ts")).filter((f) => /\benqueueEmails?\s*\(/.test(code(f)));
   // The campaign dispatcher, and the admin-triggered abandoned-cart sender (it re-checks marketing eligibility and the unsubscribe link itself before queuing, and the worker gates it again before SMTP).
-  assert.deepEqual(callers, ["src/server/services/abandoned-cart-email.service.ts", "src/server/services/email-campaign-dispatch.service.ts"], "only the campaign dispatcher and the admin-triggered abandoned-cart sender call the queue");
+  // P14 adds the admin-triggered incomplete-checkout sender: same contract (it re-checks marketing eligibility, orders and the unsubscribe link itself before queuing; the worker gates it again before SMTP).
+  assert.deepEqual(callers, ["src/server/services/abandoned-cart-email.service.ts", "src/server/services/email-campaign-dispatch.service.ts", "src/server/services/incomplete-checkout-email.service.ts"], "only the campaign dispatcher and the admin-triggered abandoned-cart and incomplete-checkout senders call the queue");
   const senders = src.filter((f) => /\bsendSmtpMail\s*\(/.test(code(f))).sort();
   assert.deepEqual(senders, [
     "src/lib/email/smtp.ts", // the SMTP module itself

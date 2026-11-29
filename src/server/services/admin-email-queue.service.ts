@@ -4,6 +4,7 @@ import { isRecordId } from "@/lib/email/template-rules";
 import { EMAIL_JOB_MAX_ATTEMPTS, EMAIL_MANUAL_MAX_JOBS, EMAIL_MANUAL_MAX_SELECTION } from "@/lib/email/queue-policy";
 import { assessJobRetry, RETRY_REFUSAL_LABEL, type RetryAction, type RetryRefusal } from "@/lib/email/queue-retry-rules";
 import { RECOVERY_JOB_KIND } from "@/lib/email/recovery-rules";
+import { INCOMPLETE_CHECKOUT_JOB_KIND } from "@/lib/email/incomplete-checkout-recovery-rules";
 import { releaseRecoveryForRetry } from "@/server/services/email-recovery-delivery.service";
 import { describeManualRun, runEmailQueueNow, type ManualRunReport } from "@/server/services/email-manual-run.service";
 import { assertAdminActor, recordAudit } from "@/server/services/advance.service";
@@ -119,7 +120,7 @@ export async function adminRetryEmailJobs(
     let count = 0;
     if (j.action === "release_failed") {
       count = (await db.emailJob.updateMany({ where: { id: j.id, status: "FAILED", text: { not: "" } }, data: { status: "PENDING", attempts: capped, nextAttemptAt: now, lockedAt: null } })).count;
-      if (count === 1 && j.kind === RECOVERY_JOB_KIND) await releaseRecoveryForRetry(j.id, { db });
+      if (count === 1 && (j.kind === RECOVERY_JOB_KIND || j.kind === INCOMPLETE_CHECKOUT_JOB_KIND)) await releaseRecoveryForRetry(j.id, { db });
     } else if (j.action === "release_stale") {
       count = (await db.emailJob.updateMany({ where: { id: j.id, status: "PROCESSING", lockedAt: { lt: stale } }, data: { status: "PENDING", attempts: capped, nextAttemptAt: now, lockedAt: null } })).count;
     } else {

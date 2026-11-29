@@ -2311,6 +2311,9 @@ model RecoveryEmail {
   consentId            String?
   queuedAt             DateTime?
   sentAt               DateTime?
+  // P14: stamped (under the contact's advisory lock) by the worker that passed the pre-SMTP gate; while fresh and the row is QUEUED, the OTHER kind will not send to the
+  // same contact. Cleared on SENT / FAILED / retry. Never a permission to send: only a block.
+  sendClaimedAt        DateTime?
   errorCode            String?
   createdAt            DateTime            @default(now())
   updatedAt            DateTime            @updatedAt

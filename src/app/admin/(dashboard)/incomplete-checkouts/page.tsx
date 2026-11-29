@@ -23,7 +23,8 @@ export default async function IncompleteCheckoutsPage({ searchParams }: { search
         <div>
           <h1 className="font-heading text-2xl">Incomplete checkouts ({total})</h1>
           <p className="text-sm text-muted-foreground">
-            Checkouts customers started and agreed to have saved, with a valid e-mail or phone. For your information only: nothing is sent to customers. Open: {counts.ACTIVE} · Recovered: {counts.CONVERTED} · Expired: {counts.EXPIRED}.
+            Checkouts customers started and agreed to have saved, with a valid e-mail or phone. This list is for your information only: nothing is sent from here. Open: {counts.ACTIVE} · Recovered: {counts.CONVERTED} · Expired: {counts.EXPIRED}.{" "}
+            <Link href="/admin/incomplete-checkouts/reminders" className="text-primary hover:underline">Send checkout reminders</Link> (only to addresses with valid marketing consent).
           </p>
           <p className="text-xs text-muted-foreground">
             Saving is {cfg.enabled ? "on" : "off"}. Open records idle for {cfg.expiryDays} days expire and lose their personal details; expired records are deleted {cfg.purgeDays} days later. Records linked to an order are kept.

@@ -1,6 +1,8 @@
 "use client";
 
+import { Suspense } from "react";
 import Link from "next/link";
+import { RecoveryNotice } from "@/features/cart/recovery-notice";
 import { useCart } from "@/features/cart/use-cart";
 import { CartLineItem } from "@/features/cart/cart-line-item";
 import { EmptyState } from "@/components/shared/empty-state";
@@ -18,6 +20,8 @@ export default function CartPage() {
     <div className="container-boutique pt-10 pb-8 sm:pt-16">
       <p className="eyebrow">Your selection</p>
       <h1 className="mb-8 font-heading text-[clamp(2.2rem,4.5vw,3.4rem)] leading-tight font-semibold sm:mb-12">Your cart</h1>
+
+      <Suspense fallback={null}><RecoveryNotice /></Suspense>
 
       {isLoading ? (
         <div className="space-y-6" aria-busy="true" aria-label="Loading your cart">
