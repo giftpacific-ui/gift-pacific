@@ -8,6 +8,8 @@ import {
   adminArchiveEmailTemplate, adminDeleteEmailTemplate, adminDuplicateEmailTemplate, adminPreviewEmailDesign, adminSaveEmailTemplate, adminSearchTemplateProducts,
   adminSendTemplateTestEmail, type PickerProduct, type TemplateStatus,
 } from "@/server/services/email-template-designer.service";
+import { adminImportEmailTemplate, adminPreviewHtmlImport, type ImportPreview } from "@/server/services/email-template-import.service";
+import type { ImportIssue } from "@/lib/email/html-import";
 
 /**
  * Server actions for Email marketing > Templates (P12-UI-02). Every action requires an authenticated ADMIN first (it throws FORBIDDEN otherwise, like every
@@ -95,5 +97,35 @@ export async function sendTemplateTestEmailAction(input: { recipient?: unknown; 
     return res.success ? { success: true, message: res.message } : { success: false, message: res.message };
   } catch (error) {
     return { success: false, message: toUserMessage(error, "The test e-mail could not be sent. Please try again.", "email-templates.test-email") };
+  }
+}
+
+export type HtmlImportActionFailure = { success: false; message: string; blocking?: ImportIssue[]; warnings?: ImportIssue[]; errors?: FieldError[] };
+
+/** P16B: reads, validates and cleans an uploaded .html file and returns the rendered preview. Writes nothing. Admin only. */
+export async function previewHtmlImportAction(formData: FormData): Promise<({ success: true; preview: Omit<ImportPreview, "ok"> }) | HtmlImportActionFailure> {
+  const admin = await requireAdmin();
+  try {
+    const file = formData instanceof FormData ? formData.get("file") : null;
+    const subject = formData instanceof FormData ? formData.get("subject") : null;
+    const res = await adminPreviewHtmlImport(admin.id, { file: file instanceof File ? file : undefined, subject: typeof subject === "string" ? subject : undefined });
+    if (!res.ok) return { success: false, message: res.message, blocking: res.blocking, warnings: res.warnings, errors: res.errors };
+    const { ok: _ok, ...preview } = res; void _ok;
+    return { success: true, preview };
+  } catch (error) {
+    return { success: false, message: toUserMessage(error, "The file could not be checked. Please try again.", "email-templates.import-preview") };
+  }
+}
+
+/** P16B: saves the previewed HTML as a normal active e-mail template (re-cleaned on the server). Admin only. */
+export async function importHtmlTemplateAction(input: { name?: unknown; category?: unknown; subject?: unknown; html?: unknown }): Promise<({ success: true; id: string; name: string; unsubscribeAdded: boolean }) | HtmlImportActionFailure> {
+  const admin = await requireAdmin();
+  try {
+    const res = await adminImportEmailTemplate(admin.id, input ?? {});
+    if (!res.ok) return { success: false, message: res.message, blocking: res.blocking, warnings: res.warnings, errors: res.errors };
+    revalidatePath(LIST);
+    return { success: true, id: res.id, name: res.name, unsubscribeAdded: res.unsubscribeAdded };
+  } catch (error) {
+    return { success: false, message: toUserMessage(error, "The template could not be saved. Please try again.", "email-templates.import-save") };
   }
 }

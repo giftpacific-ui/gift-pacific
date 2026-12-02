@@ -55,7 +55,7 @@ export default async function EmailCampaignDetailPage({ params, searchParams }: 
           <div className="text-xs uppercase text-muted-foreground">Campaign</div>
           {c.description && <div>{c.description}</div>}
           <div>Subject: <span className="font-medium">{c.subject}</span></div>
-          <div>Sender: {c.senderName || c.senderEmail ? `${c.senderName ?? ""} ${c.senderEmail ? `<${c.senderEmail}>` : ""}`.trim() : "Store default sender"}</div>
+          <div>Sender: Store SMTP sender</div>
           <div className="flex items-center gap-1">{c.hasUnsubscribeLink ? <><CheckCircle2 className="size-4 text-green-600" /> Unsubscribe link present</> : <><AlertTriangle className="size-4 text-destructive" /> Unsubscribe link missing</>}</div>
         </CardContent></Card>
         <Card><CardContent className="space-y-1 p-4 text-sm">

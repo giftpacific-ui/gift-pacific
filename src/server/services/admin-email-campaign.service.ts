@@ -132,7 +132,8 @@ export async function adminSaveCampaignDraft(adminId: unknown, input: unknown, o
   const body = obj(input);
   if (!body) return fail("invalid_input", "Campaign details are required.");
   const fields: Record<string, unknown> = {};
-  for (const k of ["name", "description", "templateId", "subject", "senderName", "senderEmail"] as const) if (body[k] !== undefined) fields[k] = body[k];
+  // The campaign-level sender is NOT applied when sending (every e-mail uses the store SMTP sender), so it is not accepted here either: no misleading sender configuration can be saved.
+  for (const k of ["name", "description", "templateId", "subject"] as const) if (body[k] !== undefined) fields[k] = body[k];
 
   if (body.campaignId !== undefined && body.campaignId !== null && body.campaignId !== "") {
     if (!isRecordId(body.campaignId)) return NOT_FOUND;

@@ -5,8 +5,12 @@ export class NextResponse extends Response {
     return Response.json(body, init);
   }
   // Redirect + response cookies, enough for route handlers: cookies are recorded on `.setCookies` and as Set-Cookie headers.
-  static redirect(url: string | URL, status = 307) {
-    return new NextResponse(null, { status, headers: { location: String(url) } });
+  // Like the real NextResponse.redirect: the second argument is a status number OR a ResponseInit ({ status, headers }).
+  static redirect(url: string | URL, init: number | ResponseInit = 307) {
+    const base: ResponseInit = typeof init === "number" ? { status: init } : init;
+    const headers = new Headers(base.headers);
+    headers.set("location", String(url));
+    return new NextResponse(null, { ...base, status: base.status ?? 307, headers });
   }
   setCookies: { name: string; value: string; options: any }[] = [];
   get cookies() {

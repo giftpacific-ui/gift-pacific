@@ -127,7 +127,7 @@ async function compileDesign(db: Db, rawDesign: unknown, env: Env): Promise<{ ok
 }
 
 const SAMPLE = { customerName: "Sir/Medam", firstName: "Sir/Medam", email: "customer@example.com" } as const;
-const sampleValues = (storeName: string, origin: string) => ({ ...SAMPLE, storeName, unsubscribeUrl: `${origin}/unsubscribe/sample-preview-link` });
+export const sampleValues = (storeName: string, origin: string) => ({ ...SAMPLE, storeName, unsubscribeUrl: `${origin}/unsubscribe/sample-preview-link` });
 
 // ------------------------------------------------------------------------------------------------------------------------------------ listing
 
@@ -400,7 +400,7 @@ export async function adminDeleteEmailTemplate(adminId: unknown, id: unknown, op
 
 export type RenderedPreview = { subject: string; html: string; text: string };
 
-function renderSample(content: { subject: string; textBody: string; htmlBody: string | null }, storeName: string, origin: string): RenderedPreview | DesignerFailure {
+export function renderSample(content: { subject: string; textBody: string; htmlBody: string | null }, storeName: string, origin: string): RenderedPreview | DesignerFailure {
   // The preview and the test e-mail are what a customer would see: the stored designer marker is internal and is never part of it.
   const r = renderEmailTemplate({ ...content, htmlBody: stripDesignMarker(content.htmlBody) }, sampleValues(storeName, origin));
   if (!r.ok) return fail("invalid_template", r.errors[0]?.message ?? "The template is not valid.", r.errors);
@@ -408,7 +408,7 @@ function renderSample(content: { subject: string; textBody: string; htmlBody: st
   return { subject: r.subject, text: r.textBody, html: r.htmlBody ?? `<pre style="font-family:Arial,sans-serif;white-space:pre-wrap;padding:16px">${escapeText(r.textBody)}</pre>` };
 }
 
-async function storeNameAndOrigin(db: Db, env: Env): Promise<{ storeName: string; origin: string } | DesignerFailure> {
+export async function storeNameAndOrigin(db: Db, env: Env): Promise<{ storeName: string; origin: string } | DesignerFailure> {
   const base = readUnsubscribeBaseUrl(env);
   if (!base.ok) return fail("site_url_invalid", "The public site address (NEXT_PUBLIC_APP_URL) is missing or invalid.");
   const brand = await loadBrand(db, base.origin, env.NODE_ENV === "production");

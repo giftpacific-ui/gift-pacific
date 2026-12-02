@@ -44,6 +44,8 @@ export const RATE_LIMITS = {
   smtpTestEmailAdmin: { name: "smtp-test-email-admin", limit: 10, windowSeconds: 60 * 60 },
   // P12-UI-02: "Send test email" from the template designer (rendered template to ONE typed address). Tighter than nothing, looser than the fixed SMTP test because designers iterate.
   templateTestEmailAdmin: { name: "template-test-email-admin", limit: 20, windowSeconds: 60 * 60 },
+  // P16B: HTML import (parsing + sanitizing up to 400 KB per request) from the admin template importer, preview and save together.
+  templateImportAdmin: { name: "template-import-admin", limit: 60, windowSeconds: 60 * 60 },
   smtpCheckAdmin: { name: "smtp-check-admin", limit: 30, windowSeconds: 60 * 60 },
   // Checkout abuse brakes (P4). Generous on purpose: a household or office legitimately shares one IP; the per-phone limit is the tighter one because
   // a real customer rarely places more than a couple of orders in ten minutes. Retries of the SAME checkout (idempotency key) are never counted.

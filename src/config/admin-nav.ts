@@ -72,6 +72,7 @@ export const ADMIN_NAV: AdminNavGroup[] = [
       { href: "/admin/email-marketing/contacts", label: "Contacts", icon: Mail },
       { href: "/admin/email-marketing/templates", label: "Templates", icon: LayoutTemplate },
       { href: "/admin/email-marketing/queue", label: "Send queue", icon: Inbox },
+      { href: "/admin/email-marketing/analytics", label: "Analytics", icon: BarChart3 },
     ],
   },
   {

@@ -127,7 +127,9 @@ test("creating a draft: DRAFT status, its own snapshot of the template, creator 
   assert.equal(res.success, true, JSON.stringify(res));
   assert.equal(res.created, true);
   const c = campaigns()[0];
-  assert.equal(c.status, "DRAFT"); assert.equal(c.name, "Winter campaign"); assert.equal(c.senderEmail, "hello@shop.example.com"); assert.equal(c.createdById, A);
+  assert.equal(c.status, "DRAFT"); assert.equal(c.name, "Winter campaign"); assert.equal(c.createdById, A);
+  // P15: the campaign-level sender is not applied when sending, so it is not accepted or stored (the controls are disabled in the wizard).
+  assert.equal(c.senderEmail ?? null, null); assert.equal(c.senderName ?? null, null);
   assert.equal(c.scheduledAt ?? null, null); assert.equal(c.recipientCount ?? 0, 0);
   assert.ok(c.textBody.includes("{{unsubscribeUrl}}"), "snapshot of the template body");
   assert.deepEqual(counts(), before, "nothing but the campaign row is written");
@@ -135,11 +137,10 @@ test("creating a draft: DRAFT status, its own snapshot of the template, creator 
   assert.ok(db.rows("adminAuditEvent").some((a: any) => a.action === "email_campaign.create" && a.entityId === c.id), "audited");
 });
 
-test("validation: missing name, bad sender and unsupported fields are refused with field messages and nothing is stored", async () => {
+test("validation: missing name and unsupported fields are refused with field messages and nothing is stored; sender input is ignored, never stored", async () => {
   const tpl = await standardTemplate();
   const bad: [Record<string, unknown>, string][] = [
-    [{ name: "   ", templateId: tpl }, "name"], [{ name: "x".repeat(161), templateId: tpl }, "name"], [{ name: "ok", templateId: tpl, senderEmail: "not-an-email" }, "senderEmail"],
-    [{ name: "ok", templateId: tpl, senderName: "Evil <x@y.z>" }, "senderName"], [{ name: "ok" }, "templateId"], [{ name: "ok", templateId: "../etc/passwd" }, "templateId"],
+    [{ name: "   ", templateId: tpl }, "name"], [{ name: "x".repeat(161), templateId: tpl }, "name"], [{ name: "ok" }, "templateId"], [{ name: "ok", templateId: "../etc/passwd" }, "templateId"],
   ];
   for (const [input, field] of bad) {
     const r: any = await adminSaveCampaignDraft(A, input, { db: D() });
@@ -147,6 +148,11 @@ test("validation: missing name, bad sender and unsupported fields are refused wi
     assert.ok(r.errors?.some((e: any) => e.field === field) || r.code === "template_not_found", `${field}: ${JSON.stringify(r)}`);
   }
   assert.equal(campaigns().length, 0);
+  // P15: a sender in the request (even an invalid one) is ignored: the draft is saved without it.
+  const ignored: any = await adminSaveCampaignDraft(A, { name: "ok", templateId: tpl, senderEmail: "not-an-email", senderName: "Evil <x@y.z>" }, { db: D() });
+  assert.equal(ignored.ok, true, JSON.stringify(ignored));
+  assert.equal(campaigns()[0].senderEmail ?? null, null); assert.equal(campaigns()[0].senderName ?? null, null);
+  for (const row of campaigns()) db.rows("emailCampaign").splice(db.rows("emailCampaign").indexOf(row), 1);
   for (const nonsense of [null, "text", 5, []]) assert.equal(((await adminSaveCampaignDraft(A, nonsense, { db: D() })) as any).ok, false);
 });
 

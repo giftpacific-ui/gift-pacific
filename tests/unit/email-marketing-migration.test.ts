@@ -15,7 +15,10 @@ const raw = readFileSync(new URL(`migrations/${DIR}/migration.sql`, root), "utf8
 const sql = raw.split("\n").filter((l) => !l.trim().startsWith("--")).join("\n");
 // P14 follow-up (cross-kind send claim): the ONLY migration allowed after P07, and the only one that may add a column to a P07 table (see recovery-send-claim-migration.test.ts).
 const FOLLOW_UP_DIR = "20261202000000_recovery_send_claim_p14";
-const followUpSql = readFileSync(new URL(`migrations/${FOLLOW_UP_DIR}/migration.sql`, root), "utf8").split("\n").filter((l) => !l.trim().startsWith("--")).join("\n");
+// P15 migrations that come after the P14 follow-up (A adds EmailCampaign.utmSlug; B and C only create new tables).
+const P15_DIRS = ["20261203000000_email_campaign_utm_slug_p15a", "20261203000100_email_tracking_p15b", "20261203000200_email_tracking_rollup_ga4_p15c"];
+const P15A_DIR = P15_DIRS[0];
+const followUpSql = [FOLLOW_UP_DIR, P15A_DIR].map((d) => readFileSync(new URL(`migrations/${d}/migration.sql`, root), "utf8")).join("\n").split("\n").filter((l) => !l.trim().startsWith("--")).join("\n");
 const followUpColumns = (table: string) => [...followUpSql.matchAll(new RegExp(`ALTER TABLE "${table}" ADD COLUMN "(\\w+)" ([^;]*);`, "g"))].map((m) => ({ name: m[1], def: m[2] }));
 
 const NEW_MODELS = ["EmailContact", "MarketingConsent", "EmailSuppression", "EmailTemplate", "EmailCampaign", "EmailCampaignRecipient", "RecoveryEmail"] as const;
@@ -44,11 +47,11 @@ const table = (name: string) => {
   return m[1];
 };
 
-test("migration exists, sorts after the courier migrations, is followed only by the known P14 follow-up, and the lock file is untouched", () => {
+test("migration exists, sorts after the courier migrations, is followed only by the known P14 follow-up and the P15 migrations, and the lock file is untouched", () => {
   const dirs = readdirSync(new URL("migrations/", root)).filter((d) => /^\d{14}_/.test(d)).sort();
   assert.ok(dirs.includes(DIR));
   assert.ok(DIR > "20261130000000_courier_consignment_unique");
-  assert.deepEqual(dirs.slice(dirs.indexOf(DIR) + 1), [FOLLOW_UP_DIR], "nothing but the P14 follow-up comes after P07");
+  assert.deepEqual(dirs.slice(dirs.indexOf(DIR) + 1), [FOLLOW_UP_DIR, ...P15_DIRS], "nothing but the P14 follow-up and the three P15 migrations come after P07");
   assert.match(readFileSync(new URL("migrations/migration_lock.toml", root), "utf8"), /provider = "postgresql"/);
 });
 

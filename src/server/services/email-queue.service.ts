@@ -36,6 +36,8 @@ import {
   syncCampaignAfterJob,
 } from "@/server/services/email-campaign-delivery.service";
 import { releaseRecoverySendClaim } from "@/server/services/incomplete-checkout-guard.service";
+import { markTrackedMessageSent, prepareTrackedMessage, purgeOldTrackingEvents } from "@/server/services/email-tracking.service";
+import { ensureHtmlDocument } from "@/lib/email/html-document";
 import {
   gateRecoveryJobBeforeSend,
   reconcileQueuedRecoveryEmails,
@@ -317,13 +319,24 @@ export async function deliverEmailJob(
       headers = gate.headers;
     }
 
+    // P15: UTM parameters, tracking links and the open pixel are added HERE, after every gate has passed and before SMTP, by the one existing worker. It never throws
+    // and returns null on any problem (the message then goes out exactly as queued), so analytics can never stop an e-mail. Transactional e-mail is never touched.
+    let sendText = job.text;
+    let sendHtml = job.html ? stripDesignMarker(job.html) : undefined;
+    if (isCampaign || isRecovery) {
+      const prepared = await prepareTrackedMessage({ id: job.id, kind: job.kind, text: job.text, html: sendHtml ?? null }, { db, env });
+      if (prepared) { sendText = prepared.text; if (prepared.html !== undefined) sendHtml = prepared.html; }
+      // P16A: a bare HTML fragment (recovery e-mail, hand-written template) becomes a standards-compliant document; a complete document is left exactly as it is.
+      if (sendHtml) sendHtml = ensureHtmlDocument(sendHtml, job.subject);
+    }
+
     const result = await sendSmtpMail(
       {
         to: job.toEmail,
         subject: job.subject,
-        text: job.text,
+        text: sendText,
         // P12-UI-02: last line of defence for jobs queued before the designer marker was kept out of campaign e-mail.
-        ...(job.html ? { html: stripDesignMarker(job.html) } : {}),
+        ...(sendHtml ? { html: sendHtml } : {}),
         ...(headers ? { headers } : {}),
       },
       env,
@@ -331,6 +344,8 @@ export async function deliverEmailJob(
     );
 
     if (result.ok) {
+      // P15: the database-clock "sent" stamp of a tracked message (best effort, isolated: it never throws and touches only the tracking table).
+      if (isCampaign || isRecovery) await markTrackedMessageSent(job.id, { db });
       // The body has done its job: remove it now, keep the row as the audit trail until the retention window ends.
       await settle({
         status: "SENT",
@@ -641,6 +656,8 @@ async function housekeeping(db: Db, now: Date) {
       createdAt: { lt: new Date(now.getTime() - EMAIL_FAILED_RETENTION_MS) },
     },
   });
+  // P15: tracking events older than the 400-day retention window are rolled up and removed by this same housekeeping (never throws; no separate cron).
+  await purgeOldTrackingEvents({ db });
   return {
     expired: expired.count,
     exhausted: exhausted.count,

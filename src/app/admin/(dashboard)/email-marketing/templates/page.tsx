@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Plus, Search } from "lucide-react";
+import { FileUp, Plus, Search } from "lucide-react";
 import { requireAdmin } from "@/lib/auth/current-user";
 import {
   adminGetEmailTemplateStats,
@@ -64,11 +64,18 @@ export default async function EmailTemplatesPage({
             so editing one never changes a campaign already created.
           </p>
         </div>
-        <Button asChild>
-          <Link href={`${BASE}/new`}>
-            <Plus /> Create template
-          </Link>
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button asChild variant="outline">
+            <Link href={`${BASE}/import`}>
+              <FileUp /> Import HTML
+            </Link>
+          </Button>
+          <Button asChild>
+            <Link href={`${BASE}/new`}>
+              <Plus /> Create template
+            </Link>
+          </Button>
+        </div>
       </div>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">

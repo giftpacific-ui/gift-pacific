@@ -141,7 +141,11 @@ test("recovery: a completed checkout (order placed AND cart emptied) is 'ordered
 
 test("recovery route: no request-derived redirect target, no automatic login, no cart writes", () => {
   const route = readFileSync("src/app/(shop)/cart/recover/[token]/route.ts", "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
-  assert.ok(!/req\.url|searchParams\.get|headers\.get|cookies\(\)\.set|createSession|establishSession/.test(route));
+  // P15: the ONLY request read is the strict utm allowlist helper (exact constants, h<8 hex> content); everything else stays forbidden.
+  const ALLOWED_UTM_READ = /readRecoveryUtm\(new URL\(req\.url\)\.searchParams, "ABANDONED_CART"\)/;
+  assert.ok(ALLOWED_UTM_READ.test(route) && (route.match(/req\.url/g) ?? []).length === 1, "exactly one read of the request: the allowlisted utm set");
+  assert.ok(!/req\.url|searchParams\.get|headers\.get|cookies\(\)\.set|createSession|establishSession/.test(route.replace(ALLOWED_UTM_READ, "")));
+  assert.ok((route.match(/for \(const \[k, v\] of utm\)/g) ?? []).length === 1 && (route.match(/new URLSearchParams\(utm\)/g) ?? []).length === 1, "only the allowlisted pairs are added: to /cart, and inside the post-login redirect path (never as a separate /login query)");
   assert.ok(/config\.origin/.test(route));
   const service = readFileSync("src/server/services/cart-recovery.service.ts", "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
   assert.ok(!/\.(create|update|updateMany|delete|deleteMany|upsert)\(/.test(service));

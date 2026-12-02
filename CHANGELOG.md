@@ -2,6 +2,32 @@
 
 Newest first. Earlier phases (P1–P7.2) are described in `HANDOFF_GIFTPACIFIC.md`.
 
+## P16B corrections
+- Unsubscribe visibility: text or image alt inside a hidden descendant (`display:none`, `opacity:0`, `font-size:0`, zero height, off-screen) no longer makes the unsubscribe link count as visible; hidden state propagates through nested elements, genuinely visible text or alt still counts, and a link with no visible content gets the standard footer. (`src/lib/email/html-import.ts`, scan)
+- Host policy: every IP address literal is refused for imported links and images (public and private IPv4, IPv6, decimal / hexadecimal / octal / short numeric forms, trailing-dot and full-width variants); ordinary DNS hostnames, including names containing digits and IDNs, are unaffected.
+- Tests: +3 in `tests/unit/html-import-lib.test.ts`, +1 in `tests/services/html-import-p16b.test.ts`. Docs wording updated (`docs/P16B_HTML_IMPORT.md`).
+- Unchanged: schema, migrations, renderer, placeholders, consent / suppression / unsubscribe / tracking, P13/P14, queue / worker / cron.
+
+## P16B — import external HTML as an e-mail template
+- Admin Templates page: **Import HTML** (`/admin/email-marketing/templates/import`): upload `.html` → server validation + sanitizing → sandboxed preview with sample data and a change/placeholder/link report → name, category, subject → saved as a normal active `EmailTemplate` through the existing template service. Selectable in campaigns, test-sendable, dispatched through the existing queue and SMTP. Details and policy: `docs/P16B_HTML_IMPORT.md`.
+- New: `src/lib/email/html-import.ts` (pure), `src/server/services/email-template-import.service.ts`, two admin-only server actions, `html-import-form.tsx`, rate limit `templateImportAdmin`; `sampleValues` / `renderSample` / `storeNameAndOrigin` in the designer service are now exported (no behaviour change).
+- Dependencies (pinned): sanitize-html, html-to-text, htmlparser2 (+ types).
+- Unchanged: schema, migrations, renderer, snapshot behaviour, consent/suppression/unsubscribe, tracking/UTM, P13/P14, queue/worker/SMTP.
+- Tests: `tests/unit/html-import-lib.test.ts` (9), `tests/services/html-import-p16b.test.ts` (9), `tests/services/html-import-actions-p16b.test.ts` (3).
+
+## P16A — campaign e-mail deliverability investigation
+- Investigated the four sending paths with real MIME: identical envelope identity; the Inbox-reaching tests carried none of the campaign elements (List-Unsubscribe, UTM, tracking). Full diagnosis, required evidence and DNS/provider decision table: `docs/P16A_DELIVERABILITY.md`. No DNS record is claimed: the domain and headers were not available.
+- Fix (confirmed defect): campaign and P13/P14 recovery e-mail that is a bare HTML fragment is now sent as a complete HTML document (`src/lib/email/html-document.ts`, applied in the queue worker after tracking). Complete documents (all designer output) and transactional e-mail are untouched; links, unsubscribe link/headers, UTM and the open pixel are unchanged.
+- New: campaign-style deliverability test `pnpm email:deliverability` (real template/campaign/queue/SMTP services on an in-memory database only; seed mailboxes; reports SMTP accepted / Gmail received / placement / SPF / DKIM / DMARC separately) and the pure analysis library `src/lib/email/deliverability.ts`.
+- Unchanged: consent, suppression, unsubscribe, queue limits, P13/P14 protections, P15 tracking, SMTP provider, schema and migrations.
+- Tests: `tests/unit/deliverability-lib.test.ts` (9), `tests/services/deliverability-p16a.test.ts` (7).
+
+## P15 fix — recovery attribution survives login
+- Bug: for a logged-out P13/P14 customer the recovery routes put the validated utm on the `/login` URL, where nothing reads it (`/login` is untracked and the login form / OAuth only carry `redirect`), so attribution was lost after sign-in.
+- Fix (two route files only): the exact `readRecoveryUtm` allowlist is now appended inside the post-login redirect path, `/login?redirect=/cart/recover/<token>?utm_source=…&utm_medium=…&utm_campaign=…&utm_content=…`. `/login` itself gets only `redirect`. Password login and Google/Facebook OAuth already carry the full redirect path (the OAuth state cookie is signed), so the recovery route sees the utm again after login and forwards the same four to `/cart`.
+- Unchanged: signed tokens and verification, consent/unsubscribe, ownership checks, P14 send-claim concurrency, analytics privacy rules (`/login` still untracked), schema and migrations.
+- Tests: new `tests/services/recovery-login-utm-p15.test.ts` (7); the P13/P14 source-guard assertions on the routes were updated from "two utm loops" to "one utm loop + one URLSearchParams(utm) in the redirect".
+
 ## P7.3.5 — Build type-error fixes (typecheck on the user's machine)
 - Fixed 5 TypeScript errors that stopped `pnpm build`. All were in older code (not P7.3); behaviour is unchanged, types only:
   - `src/features/admin/courier-diagnostics.tsx`: the connection-test result `{ success, message }` is mapped to the `{ ok, message }` shape the state expects.

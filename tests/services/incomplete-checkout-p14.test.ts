@@ -372,7 +372,12 @@ test("recovery route and service: fixed redirect targets only, no sign-in, no wr
   const route = readFileSync("src/app/(shop)/checkout/recover/[token]/route.ts", "utf8");
   const svc = readFileSync("src/server/services/checkout-recovery.service.ts", "utf8");
   assert.match(route, /new URL\("\/cart", config\.origin\)/); assert.match(route, /new URL\("\/login", config\.origin\)/);
-  assert.ok(!/searchParams\.get|req\.url|request\.url|headers\.get|Location/.test(route.replace(/\/\*[\s\S]*?\*\//g, "")), "nothing from the request becomes a redirect target");
+  // P15: the ONLY thing read from the request is the fixed utm set, through the strict allowlist helper (readRecoveryUtm: exact source/medium/campaign constants + h<8 hex> content);
+  // nothing else from the request can reach a redirect target. That single expression is removed before the old "nothing from the request" rule is applied.
+  const ALLOWED_UTM_READ = /readRecoveryUtm\(new URL\(req\.url\)\.searchParams, "INCOMPLETE_CHECKOUT"\)/;
+  assert.ok(ALLOWED_UTM_READ.test(route) && (route.match(/req\.url/g) ?? []).length === 1, "exactly one read of the request: the allowlisted utm set");
+  assert.ok(!/searchParams\.get|req\.url|request\.url|headers\.get|Location/.test(route.replace(/\/\*[\s\S]*?\*\//g, "").replace(ALLOWED_UTM_READ, "")), "nothing else from the request becomes a redirect target");
+  assert.ok((route.match(/for \(const \[k, v\] of utm\)/g) ?? []).length === 1 && (route.match(/new URLSearchParams\(utm\)/g) ?? []).length === 1 && !/searchParams\.set\((?!k, v|"recovery"|"redirect")/.test(route), "only the allowlisted pairs are added: to /cart, and inside the post-login redirect path (never as a separate /login query)");
   assert.ok(!/setSession|createSession|establishSession|cookies\(|cart\.(create|update|delete|upsert)|cartItem\.(create|update|delete|upsert)|\.update\(|\.create\(|\.delete\(/.test(route + svc.replace(/\/\*[\s\S]*?\*\//g, "")), "read-only");
   const notice = readFileSync("src/features/cart/recovery-notice.tsx", "utf8");
   assert.match(notice, /checkout_resume/); assert.match(notice, /checkout_ended/); assert.match(notice, /different browser or device/);

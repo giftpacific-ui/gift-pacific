@@ -78,7 +78,6 @@ export function CampaignWizard({ initial, templates }: { initial: WizardInitial;
     const errs: FieldError[] = [];
     if (!details.name.trim()) errs.push({ field: "name", code: "required", message: "Enter a campaign name." });
     if (details.name.trim().length > 160) errs.push({ field: "name", code: "too_long", message: "The campaign name must be 160 characters or fewer." });
-    if (details.senderEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(details.senderEmail.trim())) errs.push({ field: "senderEmail", code: "invalid_email", message: "Enter a valid sender e-mail address, or leave it empty." });
     setFieldErrors(errs.length ? errs : undefined);
     if (!errs.length) setStep(2);
   }
@@ -134,16 +133,16 @@ export function CampaignWizard({ initial, templates }: { initial: WizardInitial;
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <Label htmlFor="c-sname">Sender name</Label>
-              <Input id="c-sname" value={details.senderName} maxLength={100} aria-describedby="c-sname-err" onChange={(e) => setDetails({ ...details, senderName: e.target.value })} />
+              <Input id="c-sname" value={details.senderName} maxLength={100} aria-describedby="c-sname-err" disabled readOnly />
               <FieldMessage id="c-sname-err" messages={errorsFor(fieldErrors, "senderName")} />
             </div>
             <div>
               <Label htmlFor="c-semail">Sender e-mail</Label>
-              <Input id="c-semail" type="email" value={details.senderEmail} aria-describedby="c-semail-err" onChange={(e) => setDetails({ ...details, senderEmail: e.target.value })} />
+              <Input id="c-semail" type="email" value={details.senderEmail} aria-describedby="c-semail-err" disabled readOnly />
               <FieldMessage id="c-semail-err" messages={errorsFor(fieldErrors, "senderEmail")} />
             </div>
           </div>
-          <p className="text-sm text-muted-foreground">Leave the sender empty to use the store&apos;s configured e-mail sender.</p>
+          <p className="text-sm text-muted-foreground">These fields are disabled: every e-mail is sent from the store&apos;s SMTP sender (Admin → Store settings → E-mail (SMTP)). A campaign-level sender is not applied when sending, so it cannot be set here.</p>
           <div className="flex justify-end"><Button type="button" disabled={!detailsOk} onClick={goDetailsNext}>Next: template <ArrowRight /></Button></div>
         </section>
       )}
@@ -360,7 +359,7 @@ function ReviewAndSend({ campaignId, once, saving, setError, onBack, onSent }: {
           <div className="text-xs uppercase text-muted-foreground">Campaign</div>
           <div className="font-medium">{c.name}</div>{c.description && <div className="text-muted-foreground">{c.description}</div>}
           <div>Template: {c.templateName ?? "—"}</div>
-          <div>Sender: {c.senderName || c.senderEmail ? `${c.senderName ?? ""} ${c.senderEmail ? `<${c.senderEmail}>` : ""}`.trim() : "Store default sender"}</div>
+          <div>Sender: Store SMTP sender</div>
         </CardContent></Card>
         <Card><CardContent className="space-y-1 p-4 text-sm">
           <div className="text-xs uppercase text-muted-foreground">Audience</div>

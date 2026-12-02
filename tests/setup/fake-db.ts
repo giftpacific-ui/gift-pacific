@@ -21,6 +21,9 @@ type Rel = { kind: "one" | "many"; target: string; fk: string };
 const ENUM_ORDER: Record<string, string[]> = { kind: ["SINGLE", "COMBO"] };
 
 const RELATIONS: Record<string, Record<string, Rel>> = {
+  // P15: the recipient-history search filters on `contact: { email: { contains } }` (relation filter in the same query).
+  emailCampaignRecipient: { contact: { kind: "one", target: "emailContact", fk: "contactId" } },
+  recoveryEmail: { contact: { kind: "one", target: "emailContact", fk: "contactId" } },
   emailCampaign: { recipients: { kind: "many", target: "emailCampaignRecipient", fk: "campaignId" } }, // Prompt 12: `recipients: { some }` in the due-campaign selection
   // P12-UI-01: the contacts admin list filters on `consents: { some }` / `suppressions: { some }` (the Prisma relations of EmailContact).
   emailContact: { consents: { kind: "many", target: "marketingConsent", fk: "contactId" }, suppressions: { kind: "many", target: "emailSuppression", fk: "contactId" } },
@@ -163,6 +166,12 @@ const UNIQUES: Record<string, (string | string[])[]> = {
   emailTemplate: ["name"],
   emailCampaignRecipient: [["campaignId", "contactId"], "emailJobId"],
   recoveryEmail: [["eventKey", "step"], "emailJobId"],
+  // P15 (migrations 20261203000000..200): mirrors the UNIQUE indexes.
+  emailTrackedMessage: ["subjectId"],
+  emailTrackedLink: [["scopeKey", "destinationHash"]],
+  emailTrackingEvent: ["dedupeKey"],
+  emailTrackingRollup: ["scopeKey"],
+  emailGa4Snapshot: ["scopeKey"],
 };
 /** Partial unique indexes (PostgreSQL `WHERE`): one ACTIVE incomplete checkout per ownerKey (migration 20261127000000). */
 const PARTIAL_UNIQUES: Record<string, { cols: string[]; when: (row: Row) => boolean }> = {
@@ -215,7 +224,12 @@ const DEFAULTS: Record<string, () => Row> = {
   marketingConsent: () => ({ evidence: null, recordedById: null, unsubscribedAt: null, unsubscribeSource: null }),
   emailSuppression: () => ({ contactId: null, note: null, createdById: null, liftedAt: null, liftedById: null }),
   emailTemplate: () => ({ category: "MARKETING", htmlBody: null, isActive: true, createdById: null }),
-  emailCampaign: () => ({ description: null, status: "DRAFT", templateId: null, htmlBody: null, senderName: null, senderEmail: null, scheduledAt: null, startedAt: null, completedAt: null, cancelledAt: null, failureReason: null, recipientCount: 0, sentCount: 0, failedCount: 0, skippedCount: 0, createdById: null }),
+  emailCampaign: () => ({ utmSlug: null, description: null, status: "DRAFT", templateId: null, htmlBody: null, senderName: null, senderEmail: null, scheduledAt: null, startedAt: null, completedAt: null, cancelledAt: null, failureReason: null, recipientCount: 0, sentCount: 0, failedCount: 0, skippedCount: 0, createdById: null }),
+  emailTrackedMessage: () => ({ recipientId: null, recoveryEmailId: null, sentAt: null, purgedAt: null }),
+  emailTrackedLink: () => ({ campaignId: null }),
+  emailTrackingEvent: () => ({ recipientId: null, recoveryEmailId: null, linkId: null, origin: "UNCLASSIFIED" }),
+  emailTrackingRollup: () => ({ opensRaw: 0, opensFlagged: 0, opensUnique: 0, opensUniqueAny: 0, clicksRaw: 0, clicksFlagged: 0, clicksUnique: 0, clicksUniqueAny: 0, linkTotals: null }),
+  emailGa4Snapshot: () => ({}),
   emailCampaignRecipient: () => ({ status: "PENDING", skipReason: null, emailJobId: null, consentId: null, queuedAt: null, sentAt: null, errorCode: null }),
   recoveryEmail: () => ({ step: 1, incompleteCheckoutId: null, cartId: null, status: "PENDING", skipReason: null, emailJobId: null, consentId: null, queuedAt: null, sentAt: null, sendClaimedAt: null, errorCode: null }),
   incompleteCheckout: () => ({ orderId: null, convertedAt: null, expiredAt: null, userId: null, email: null, phone: null, phoneNorm: null, customerName: null, shippingAddress: null, deliveryZone: null, couponCode: null, checkoutKey: null, currency: "BDT" }),
@@ -231,6 +245,11 @@ const same = (a: any, b: any) =>
 
 function cond(val: any, v: any): boolean {
   if (!isOpObject(v)) return same(val, v);
+  if (Array.isArray(v.path)) { // Prisma JSON filter: { path: ["campaign"], equals: "x" }
+    let node = val;
+    for (const key of v.path) node = node && typeof node === "object" ? node[key] : undefined;
+    return v.equals === undefined ? node !== undefined : same(node, v.equals);
+  }
   const ci = v.mode === "insensitive";
   const low = (x: any) => (ci && typeof x === "string" ? x.toLowerCase() : x);
   return Object.entries(v).every(([op, arg]: [string, any]) => {
@@ -272,7 +291,7 @@ export class FakeDb {
     const names = new Set<string>([
       ...Object.keys(RELATIONS),
       ...Object.values(RELATIONS).flatMap((r) => Object.values(r).map((x) => x.target)),
-      "user", "address", "category", "orderTrackingEvent", "storeSettings", "wishlist", "wishlistItem", "coupon", "review", "stockAdjustment", "banner", "customerReward", "financialIncident", "payment", "marketplaceSettlement", "adminAuditEvent", "procurementReceipt", "productImage", "orderItemComponent", "notification", "courierCodEntry", "courierShipmentEvent", "courierCodResolution", "courierIntelligenceSnapshot", "courierConnectionCheck", "slugRedirect", "pageSeo", "staticPage", "redirect", "trackingEventLog", "orderAttribution", "orderRiskAssessment", "riskListEntry", "rateLimitBucket", "incompleteCheckout", "emailJob", "emailContact", "marketingConsent", "emailSuppression", "emailTemplate", "emailCampaign", "emailCampaignRecipient", "recoveryEmail",
+      "user", "address", "category", "orderTrackingEvent", "storeSettings", "wishlist", "wishlistItem", "coupon", "review", "stockAdjustment", "banner", "customerReward", "financialIncident", "payment", "marketplaceSettlement", "adminAuditEvent", "procurementReceipt", "productImage", "orderItemComponent", "notification", "courierCodEntry", "courierShipmentEvent", "courierCodResolution", "courierIntelligenceSnapshot", "courierConnectionCheck", "slugRedirect", "pageSeo", "staticPage", "redirect", "trackingEventLog", "orderAttribution", "orderRiskAssessment", "riskListEntry", "rateLimitBucket", "incompleteCheckout", "emailJob", "emailContact", "marketingConsent", "emailSuppression", "emailTemplate", "emailCampaign", "emailCampaignRecipient", "recoveryEmail", "emailTrackedMessage", "emailTrackedLink", "emailTrackingEvent", "emailTrackingRollup", "emailGa4Snapshot",
     ]);
     for (const n of names) {
       this.tables[n] = [];
@@ -578,6 +597,18 @@ export class FakeDb {
         .slice(0, 1)
         .map((r) => ({ id: r.id }));
     }
+    // P15: is a tracked message still young enough to take events? (values: subjectId) - the DATABASE clock decides.
+    if (sql.includes('AS "live"') && sql.includes('"EmailTrackedMessage"')) {
+      const m = this.tables.emailTrackedMessage.find((r) => r.subjectId === values[0]);
+      return m ? [{ live: this.databaseClock().getTime() < m.preparedAt.getTime() + 399 * 86_400_000 + 23 * 3_600_000 }] : [];
+    }
+    // P15 purge claim (purgeOldTrackingEvents). values: batch. Messages prepared more than 400 days ago (DATABASE clock) and not purged yet are claimed in one step.
+    if (sql.includes('UPDATE "EmailTrackedMessage" SET "purgedAt"') && sql.includes("RETURNING")) {
+      const cutoff = this.databaseClock().getTime() - 400 * 86_400_000;
+      const due = this.tables.emailTrackedMessage.filter((m) => m.purgedAt == null && m.preparedAt.getTime() < cutoff).sort((a, b) => a.preparedAt.getTime() - b.preparedAt.getTime()).slice(0, Number(values[0]));
+      for (const m of due) m.purgedAt = new Date(this.databaseClock().getTime());
+      return due.map((m) => ({ subjectId: m.subjectId, scopeKey: m.scopeKey, preparedAt: m.preparedAt }));
+    }
     throw new Error("fake-db: unsupported raw query");
   }
 
@@ -595,6 +626,37 @@ export class FakeDb {
       const rows = this.tables.recoveryEmail.filter((r) => r.id === values[0] && r.status === "QUEUED");
       for (const r of rows) { r.sendClaimedAt = new Date(at.getTime()); r.updatedAt = new Date(at.getTime()); }
       return rows.length;
+    }
+    const at = () => this.databaseClock();
+    const MIN = 60_000, DAY = 86_400_000;
+    // P15 stamp of a tracked message (prepareTrackedMessage). values: subjectId, scopeKey, recipientId, recoveryEmailId. preparedAt = the DATABASE clock; ON CONFLICT DO NOTHING.
+    if (sql.includes('INSERT INTO "EmailTrackedMessage"')) {
+      const [subjectId, scopeKey, recipientId, recoveryEmailId] = values as (string | null)[];
+      if (this.tables.emailTrackedMessage.some((r) => r.subjectId === subjectId)) return 0;
+      this.tables.emailTrackedMessage.push({ subjectId, scopeKey, recipientId, recoveryEmailId, preparedAt: new Date(at().getTime()), sentAt: null, purgedAt: null });
+      return 1;
+    }
+    // P15 sent stamp (markTrackedMessageSent). values: jobId, jobId. sentAt = the DATABASE clock, only where still null.
+    if (sql.includes('UPDATE "EmailTrackedMessage" SET "sentAt"')) {
+      const jobId = values[0];
+      const ids = new Set([...this.tables.emailCampaignRecipient.filter((r) => r.emailJobId === jobId).map((r) => r.id), ...this.tables.recoveryEmail.filter((r) => r.emailJobId === jobId).map((r) => r.id)]);
+      let n = 0;
+      for (const m of this.tables.emailTrackedMessage) if (m.sentAt == null && (ids.has(m.recipientId) || ids.has(m.recoveryEmailId))) { m.sentAt = new Date(at().getTime()); n++; }
+      return n;
+    }
+    // P15 tracking event insert (recordTrackingEvent). values: id, type, linkId, keyPrefix, origin, subjectId. Mirrors the SQL: everything from the DATABASE clock; the message must be
+    // younger than 399 days 23 hours; an UNCLASSIFIED request within 3 seconds of sentAt (or preparedAt) becomes LIKELY_AUTOMATED; dedupeKey = prefix + minute bucket; ON CONFLICT DO NOTHING.
+    if (sql.includes('INSERT INTO "EmailTrackingEvent"')) {
+      const [evId, type, linkId, keyPrefix, origin, subjectId] = values as string[];
+      const m = this.tables.emailTrackedMessage.find((r) => r.subjectId === subjectId);
+      const now = at().getTime();
+      if (!m || now >= m.preparedAt.getTime() + 399 * DAY + 23 * 3_600_000) return 0;
+      const ref = (m.sentAt ?? m.preparedAt).getTime();
+      const finalOrigin = origin === "UNCLASSIFIED" && now - ref < 3_000 ? "LIKELY_AUTOMATED" : origin;
+      const dedupeKey = `${keyPrefix}:${Math.floor(now / MIN)}`;
+      if (this.tables.emailTrackingEvent.some((r) => r.dedupeKey === dedupeKey)) return 0;
+      this.tables.emailTrackingEvent.push({ id: evId, type, scopeKey: m.scopeKey, recipientId: m.recipientId, recoveryEmailId: m.recoveryEmailId, subjectId: m.subjectId, linkId: linkId ?? null, origin: finalOrigin, occurredAt: new Date(now), dedupeKey });
+      return 1;
     }
     throw new Error("fake-db: unsupported raw statement");
   }

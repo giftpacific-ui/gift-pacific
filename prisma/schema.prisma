@@ -2249,6 +2249,8 @@ model EmailCampaign {
   completedAt    DateTime?
   cancelledAt    DateTime?
   failureReason  String?
+  // P15: the stable utm_campaign value of this campaign's e-mail links. Set ONCE (the first time one of its e-mails is sent) and never changed.
+  utmSlug        String?                  @unique
   recipientCount Int                      @default(0)
   sentCount      Int                      @default(0)
   failedCount    Int                      @default(0)
@@ -2258,6 +2260,7 @@ model EmailCampaign {
   updatedAt      DateTime                 @updatedAt
   template       EmailTemplate?           @relation(fields: [templateId], references: [id], onDelete: SetNull)
   recipients     EmailCampaignRecipient[]
+  trackedLinks   EmailTrackedLink[]
 
   @@index([status, scheduledAt])
   @@index([createdAt])
@@ -2284,6 +2287,8 @@ model EmailCampaignRecipient {
   contact    EmailContact        @relation(fields: [contactId], references: [id], onDelete: Restrict)
   emailJob   EmailJob?           @relation(fields: [emailJobId], references: [id], onDelete: SetNull)
   consent    MarketingConsent?   @relation(fields: [consentId], references: [id], onDelete: Restrict)
+  trackingEvents EmailTrackingEvent[]
+  trackedMessage EmailTrackedMessage?
 
   @@unique([campaignId, contactId])
   @@index([campaignId, status])
@@ -2322,6 +2327,8 @@ model RecoveryEmail {
   cart                 Cart?               @relation(fields: [cartId], references: [id], onDelete: SetNull)
   emailJob             EmailJob?           @relation(fields: [emailJobId], references: [id], onDelete: SetNull)
   consent              MarketingConsent?   @relation(fields: [consentId], references: [id], onDelete: Restrict)
+  trackingEvents       EmailTrackingEvent[]
+  trackedMessage       EmailTrackedMessage?
 
   @@unique([eventKey, step])
   @@index([contactId])
@@ -2329,4 +2336,106 @@ model RecoveryEmail {
   @@index([incompleteCheckoutId])
   @@index([cartId])
   @@index([consentId])
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// P15: e-mail open / click tracking. Additive only. Three e-mail types are tracked and kept apart by `scopeKey`:
+//   "c:<EmailCampaign.id>"  marketing campaign,  "r:ABANDONED_CART"  P13 reminders,  "r:INCOMPLETE_CHECKOUT"  P14 reminders.
+// A raw event is NOT a person: `dedupeKey` collapses repeats inside one minute, `origin` flags known proxy / automated requests, and unique
+// recipients are counted from distinct `subjectId`. No IP address, user agent, e-mail address or name is stored here.
+
+enum EmailTrackingEventType {
+  OPEN
+  CLICK
+}
+
+enum EmailEventOrigin {
+  UNCLASSIFIED // nothing marks it as a proxy or a scanner (it can still be Apple Mail Privacy Protection, which cannot be identified)
+  LIKELY_PROXY // a mail provider's image proxy (e.g. Google, Yahoo): a prefetch, not proof that a person looked
+  LIKELY_AUTOMATED // scanner / crawler signature, or a request within seconds of sending
+}
+
+// One row per e-mail that was sent WITH tracking (its subject is the campaign recipient or the P13/P14 reminder). Every time here is the DATABASE clock, never an
+// application clock: `preparedAt` when the worker prepared the message, `sentAt` right after the SMTP server accepted it (the reference for the "request within
+// seconds of sending = automated" label), `purgedAt` when its events were rolled up. An open/click is stored only while the message is younger than 400 days, so
+// all events of one message are purged together and the lifetime unique counts stay exact.
+model EmailTrackedMessage {
+  subjectId       String                  @id
+  scopeKey        String
+  recipientId     String?                 @unique
+  recoveryEmailId String?                 @unique
+  preparedAt      DateTime                @default(now())
+  sentAt          DateTime?
+  purgedAt        DateTime?
+  recipient       EmailCampaignRecipient? @relation(fields: [recipientId], references: [id], onDelete: Cascade)
+  recoveryEmail   RecoveryEmail?          @relation(fields: [recoveryEmailId], references: [id], onDelete: Cascade)
+
+  @@index([purgedAt, preparedAt])
+  @@index([scopeKey])
+}
+
+// One row per distinct tracked destination of one scope. Created when the e-mail is prepared for sending (best effort), so links with zero clicks are listed too.
+model EmailTrackedLink {
+  id              String   @id @default(cuid())
+  scopeKey        String
+  campaignId      String?
+  destinationHash String // sha256 (hex) of the destination WITHOUT the utm parameters we add
+  destination     String // the URL the visitor is sent to (with the utm parameters for campaigns; byte-identical for recovery links)
+  createdAt       DateTime @default(now())
+  campaign        EmailCampaign?       @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  events          EmailTrackingEvent[]
+
+  @@unique([scopeKey, destinationHash])
+  @@index([campaignId])
+}
+
+model EmailTrackingEvent {
+  id              String                 @id @default(cuid())
+  type            EmailTrackingEventType
+  scopeKey        String
+  // Exactly one of recipientId (campaign recipient) / recoveryEmailId (P13/P14 reminder) is set; subjectId is a copy of it, used to count unique recipients.
+  recipientId     String?
+  recoveryEmailId String?
+  subjectId       String
+  linkId          String?
+  origin          EmailEventOrigin       @default(UNCLASSIFIED)
+  // The DATABASE clock (never written from the application, like sendClaimedAt).
+  occurredAt      DateTime               @default(now())
+  dedupeKey       String                 @unique
+  recipient       EmailCampaignRecipient? @relation(fields: [recipientId], references: [id], onDelete: Cascade)
+  recoveryEmail   RecoveryEmail?          @relation(fields: [recoveryEmailId], references: [id], onDelete: Cascade)
+  link            EmailTrackedLink?       @relation(fields: [linkId], references: [id], onDelete: Cascade)
+
+  @@index([scopeKey, type, occurredAt])
+  @@index([scopeKey, type, subjectId])
+  @@index([recipientId, occurredAt])
+  @@index([recoveryEmailId, occurredAt])
+  @@index([linkId, type])
+  @@index([occurredAt])
+}
+
+// Counts of events that were purged after the 400-day retention window, so a scope's lifetime totals survive. Written in the same transaction as the purge, and a message is
+// always purged WHOLE (all its events at once, and none can be added afterwards), so the unique counts here add up exactly.
+model EmailTrackingRollup {
+  scopeKey      String   @id
+  opensRaw      Int      @default(0)
+  opensFlagged  Int      @default(0)
+  opensUnique   Int      @default(0) // distinct subjects with an UNCLASSIFIED open, among the purged events
+  opensUniqueAny Int     @default(0) // distinct subjects with an open of ANY origin
+  clicksRaw     Int      @default(0)
+  clicksFlagged Int      @default(0)
+  clicksUnique  Int      @default(0)
+  clicksUniqueAny Int    @default(0)
+  linkTotals    Json? // { "<destinationHash>": { destination, raw, unique } }
+  coveredUntil  DateTime
+  updatedAt     DateTime @updatedAt
+}
+
+// The latest result of the GA4 Data API for one scope (fetched only when an admin presses "Refresh from GA4"). Aggregates only, no personal data.
+model EmailGa4Snapshot {
+  scopeKey  String   @id
+  metrics   Json
+  rangeFrom DateTime
+  rangeTo   DateTime
+  fetchedAt DateTime @default(now())
 }

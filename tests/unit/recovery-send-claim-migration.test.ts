@@ -18,9 +18,9 @@ test("the migration is exactly one statement: one nullable column on RecoveryEma
   assert.match(raw, /Rollback:.*DROP COLUMN "sendClaimedAt"/, "the rollback is documented in the file");
 });
 
-test("it sorts after every earlier migration, is the newest one, and the lock file is untouched", () => {
+test("it sorts after every earlier migration, is followed only by the P15 migrations, and the lock file is untouched", () => {
   const dirs = readdirSync(new URL("migrations/", root)).filter((d) => /^\d{14}_/.test(d)).sort();
-  assert.equal(dirs.at(-1), DIR);
+  assert.deepEqual(dirs.slice(dirs.indexOf(DIR) + 1), ["20261203000000_email_campaign_utm_slug_p15a", "20261203000100_email_tracking_p15b", "20261203000200_email_tracking_rollup_ga4_p15c"], "only the three P15 migrations come after the P14 claim migration");
   assert.ok(DIR > "20261201000000_email_marketing_architecture_p07");
   assert.match(readFileSync(new URL("migrations/migration_lock.toml", root), "utf8"), /provider = "postgresql"/);
 });
