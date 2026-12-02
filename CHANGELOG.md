@@ -2,6 +2,13 @@
 
 Newest first. Earlier phases (P1–P7.2) are described in `HANDOFF_GIFTPACIFIC.md`.
 
+## P15d — tracking diagnostics (instrumentation only; live tracking NOT verified)
+- Why: campaign Email Open / Click stayed at 0 and every failure of the fail-soft tracking path was silent. This adds fixed-code logging and a read-only admin check; it fixes nothing and changes no behaviour.
+- Logs (context `email_tracking.diag`, level warn, fields `stage`, `code`, optional `jobId`/`jobKind`, optional `dbCode`/`sqlState`): `prepareTrackedMessage` -> `secret_missing | secret_weak | secret_reused | base_url_invalid | campaign_recipient_missing | campaign_missing | recovery_email_missing | utm_slug_missing | tracked_message_insert_failed | tracked_link_insert_failed`; open/click routes -> `secret_* | base_url_invalid | opens_disabled | token_invalid | unknown_subject | unknown_link | event_write_failed | event_expired`. Normal outcomes (stored, duplicate, cap) log nothing. Never logged: secret, token, address, URL, error message, stack. The existing `prepare_failed` / `record_failed` lines gain only the fixed-format database codes (Prisma `P2xxx`, SQLSTATE).
+- Admin: read-only page `/admin/email-marketing/analytics/diagnostics` (link added on the analytics page): secret status word, base-URL validity and public host, switches, table availability, tracked message / link / open / click counts, newest message / event time. Count and findFirst only; no secret, token, DATABASE_URL or recipient data.
+- New: `src/lib/email/tracking-diagnostics.ts`, `src/server/services/admin-email-tracking-diagnostics.service.ts`, the diagnostics page, `tests/services/email-tracking-diagnostics-p15d.test.ts` (31). Changed: `email-tracking.service.ts` (log-only), both `api/email/t/*` routes (log-only), the analytics page (one link).
+- Unchanged: tracking behaviour, consent/suppression/unsubscribe, SMTP, queue, P13/P14, GA4, campaign analytics, schema, migrations, cron.
+
 ## P16B corrections
 - Unsubscribe visibility: text or image alt inside a hidden descendant (`display:none`, `opacity:0`, `font-size:0`, zero height, off-screen) no longer makes the unsubscribe link count as visible; hidden state propagates through nested elements, genuinely visible text or alt still counts, and a link with no visible content gets the standard footer. (`src/lib/email/html-import.ts`, scan)
 - Host policy: every IP address literal is refused for imported links and images (public and private IPv4, IPv6, decimal / hexadecimal / octal / short numeric forms, trailing-dot and full-width variants); ordinary DNS hostnames, including names containing digits and IDNs, are unaffected.

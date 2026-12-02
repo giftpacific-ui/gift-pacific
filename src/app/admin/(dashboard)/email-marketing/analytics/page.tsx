@@ -30,7 +30,7 @@ export default async function EmailAnalyticsPage({ searchParams }: { searchParam
         <h1 className="font-heading text-2xl">E-mail analytics</h1>
         <p className="text-sm text-muted-foreground">
           Marketing campaigns, abandoned-cart reminders (P13) and incomplete-checkout reminders (P14) are reported separately. This page only reads: it never sends, retries or changes anything.
-          {" "}{r.trackingNote} <Link href="/admin/email-marketing/analytics/recipients" className="text-primary hover:underline">Recipient delivery history →</Link>
+          {" "}{r.trackingNote} <Link href="/admin/email-marketing/analytics/recipients" className="text-primary hover:underline">Recipient delivery history →</Link> <Link href="/admin/email-marketing/analytics/diagnostics" className="text-primary hover:underline">Tracking diagnostics →</Link>
         </p>
       </div>
       <div className="grid gap-2 sm:grid-cols-3">

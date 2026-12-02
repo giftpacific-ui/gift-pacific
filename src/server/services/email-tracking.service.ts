@@ -10,6 +10,7 @@ import {
   readTrackingConfig, recoveryScope, rewriteAnchors, rewriteTextUrls, trackingUrl, utmContentOf, type RecoveryKind, type TrackingSubject,
 } from "@/lib/email/tracking";
 import { logServerWarning } from "@/lib/logger";
+import { logTrackingDiagnostic, safeDbErrorCodes } from "@/lib/email/tracking-diagnostics";
 
 type Db = typeof prisma;
 type Env = Record<string, string | undefined>;
@@ -62,23 +63,26 @@ export async function prepareTrackedMessage(job: { id: string; kind: string; tex
     const isRecovery = job.kind === RECOVERY_JOB_KIND || job.kind === INCOMPLETE_CHECKOUT_JOB_KIND;
     if (!isCampaign && !isRecovery) return null; // transactional e-mail is never touched
 
+    // P15d: every early exit below says why (fixed code only; see lib/email/tracking-diagnostics.ts). Behaviour is unchanged.
+    const diag = (code: Parameters<typeof logTrackingDiagnostic>[1], error?: unknown) => { logTrackingDiagnostic("prepare", code, { jobId: job.id, jobKind: job.kind, ...(error !== undefined ? { error } : {}) }); };
     const base = readUnsubscribeBaseUrl(env);
-    if (!base.ok) return null;
+    if (!base.ok) { diag("base_url_invalid"); return null; }
     const cfg = readTrackingConfig(env);
     const trackingOn = cfg.ok;
+    if (!cfg.ok) diag(cfg.reason); // secret_missing | secret_weak | secret_reused (UTM tagging of campaign links still happens; no pixel and no tracking links)
 
     let scopeKey: string, utmCampaign: string | null, subject: TrackingSubject, campaignId: string | null = null, recoveryKind: RecoveryKind | null = null;
     if (isCampaign) {
       const recipient = await db.emailCampaignRecipient.findFirst({ where: { emailJobId: job.id }, select: { id: true, campaignId: true } });
-      if (!recipient) return null;
+      if (!recipient) { diag("campaign_recipient_missing"); return null; }
       const campaign = await db.emailCampaign.findUnique({ where: { id: recipient.campaignId }, select: { id: true, name: true, utmSlug: true } });
-      if (!campaign) return null;
+      if (!campaign) { diag("campaign_missing"); return null; }
       utmCampaign = await ensureUtmSlug(db, campaign);
-      if (!utmCampaign) return null; // no stable slug = no tagging and no tracking for this e-mail (it is simply sent as queued)
+      if (!utmCampaign) { diag("utm_slug_missing"); return null; } // no stable slug = no tagging and no tracking for this e-mail (it is simply sent as queued)
       scopeKey = campaignScope(campaign.id); campaignId = campaign.id; subject = { code: "r", id: recipient.id };
     } else {
       const rec = await db.recoveryEmail.findFirst({ where: { emailJobId: job.id }, select: { id: true, kind: true } });
-      if (!rec || (rec.kind !== "ABANDONED_CART" && rec.kind !== "INCOMPLETE_CHECKOUT")) return null;
+      if (!rec || (rec.kind !== "ABANDONED_CART" && rec.kind !== "INCOMPLETE_CHECKOUT")) { diag("recovery_email_missing"); return null; }
       recoveryKind = rec.kind;
       if (!(trackingOn && cfg.recovery)) return null; // recovery e-mail changes ONLY when tracking is configured and enabled for it
       utmCampaign = RECOVERY_UTM_CAMPAIGN[rec.kind];
@@ -96,8 +100,9 @@ export async function prepareTrackedMessage(job: { id: string; kind: string; tex
           INSERT INTO "EmailTrackedMessage" ("subjectId", "scopeKey", "recipientId", "recoveryEmailId", "preparedAt")
           VALUES (${subject.id}::text, ${scopeKey}::text, ${subject.code === "r" ? subject.id : null}::text, ${subject.code === "m" ? subject.id : null}::text, (clock_timestamp() AT TIME ZONE 'UTC'))
           ON CONFLICT ("subjectId") DO NOTHING`;
-      } catch {
+      } catch (error) {
         clicksOn = false; opensOn = false;
+        diag("tracked_message_insert_failed", error);
       }
     }
 
@@ -124,8 +129,9 @@ export async function prepareTrackedMessage(job: { id: string; kind: string; tex
         await db.emailTrackedLink.createMany({ data: rows, skipDuplicates: true });
         const saved = await db.emailTrackedLink.findMany({ where: { scopeKey, destinationHash: { in: [...found.keys()] } }, select: { id: true, destinationHash: true } });
         for (const l of saved) linkIds.set(l.destinationHash, l.id);
-      } catch {
+      } catch (error) {
         linkIds.clear();
+        diag("tracked_link_insert_failed", error);
       }
     }
 
@@ -152,8 +158,9 @@ export async function prepareTrackedMessage(job: { id: string; kind: string; tex
     //    visit is still attributed). Unsubscribe links are never changed.
     const outText = rewriteTextUrls(job.text, (url) => { const f = inspect(url); return f ? f.destination : null; });
     return { ...(outHtml !== undefined ? { html: outHtml } : {}), text: outText };
-  } catch {
-    logServerWarning("email_tracking.prepare_failed", "Tracking could not be applied; the e-mail is sent as queued", { code: "prepare_failed" });
+  } catch (error) {
+    // P15d: add only the fixed-format database codes (e.g. P2021/P2022 or SQLSTATE 42P01/42703 = a table/column that is not there, i.e. migrations not applied).
+    logServerWarning("email_tracking.prepare_failed", "Tracking could not be applied; the e-mail is sent as queued", { code: "prepare_failed", ...safeDbErrorCodes(error) });
     return null;
   }
 }
@@ -221,8 +228,8 @@ export async function recordTrackingEvent(input: { type: "open" | "click"; subje
       WHERE m."subjectId" = ${input.subject.id}::text AND (clock_timestamp() AT TIME ZONE 'UTC') < m."preparedAt" + interval '399 days 23 hours'
       ON CONFLICT ("dedupeKey") DO NOTHING`;
     return inserted === 1 ? { recorded: true, destination } : { recorded: false, reason: "duplicate", destination };
-  } catch {
-    logServerWarning("email_tracking.record_failed", "A tracking event could not be stored", { code: "record_failed" });
+  } catch (error) {
+    logServerWarning("email_tracking.record_failed", "A tracking event could not be stored", { code: "record_failed", ...safeDbErrorCodes(error) });
     return { recorded: false, reason: "error", destination };
   }
 }

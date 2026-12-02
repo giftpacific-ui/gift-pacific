@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { TRANSPARENT_GIF, readTrackingConfig, verifyTrackingToken } from "@/lib/email/tracking";
+import { logTrackingDiagnostic, routeReasonForOutcome } from "@/lib/email/tracking-diagnostics";
 import { recordTrackingEvent } from "@/server/services/email-tracking.service";
 
 export const dynamic = "force-dynamic";
@@ -21,9 +22,16 @@ export async function GET(request: Request, ctx: { params: Promise<{ token: stri
   try {
     const { token } = await ctx.params;
     const cfg = readTrackingConfig();
-    if (cfg.ok && cfg.opens) {
+    // P15d: a fixed reason code is logged when nothing is stored (never the token, the secret or any request data). The response is the same GIF either way.
+    if (!cfg.ok) logTrackingDiagnostic("open", cfg.reason);
+    else if (!cfg.opens) logTrackingDiagnostic("open", "opens_disabled");
+    else {
       const verified = verifyTrackingToken(cfg.secret, "open", token);
-      if (verified) await recordTrackingEvent({ type: "open", subject: verified.subject, linkId: null, userAgent: request.headers.get("user-agent") });
+      if (!verified) logTrackingDiagnostic("open", "token_invalid");
+      else {
+        const outcome = await recordTrackingEvent({ type: "open", subject: verified.subject, linkId: null, userAgent: request.headers.get("user-agent") });
+        if (!outcome.recorded) { const reason = routeReasonForOutcome(outcome.reason); if (reason) logTrackingDiagnostic("open", reason); }
+      }
     }
   } catch {
     // Analytics must never break the image.

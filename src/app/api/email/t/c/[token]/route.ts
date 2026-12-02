@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { isSafeDestination, readTrackingConfig, verifyTrackingToken } from "@/lib/email/tracking";
+import { logTrackingDiagnostic, routeReasonForOutcome } from "@/lib/email/tracking-diagnostics";
 import { recordTrackingEvent } from "@/server/services/email-tracking.service";
 
 export const dynamic = "force-dynamic";
@@ -15,11 +16,13 @@ export async function GET(request: Request, ctx: { params: Promise<{ token: stri
   const notValid = () => new NextResponse("This link is not valid.", { status: 404, headers: HEADERS });
   const { token } = await ctx.params;
   const cfg = readTrackingConfig();
-  if (!cfg.ok) return notValid();
+  // P15d: fixed reason codes only (never the token, the secret or any request data); responses are unchanged.
+  if (!cfg.ok) { logTrackingDiagnostic("click", cfg.reason); return notValid(); }
   const verified = verifyTrackingToken(cfg.secret, "click", token);
-  if (!verified || !verified.linkId) return notValid();
+  if (!verified || !verified.linkId) { logTrackingDiagnostic("click", "token_invalid"); return notValid(); }
 
   const outcome = await recordTrackingEvent({ type: "click", subject: verified.subject, linkId: verified.linkId, userAgent: request.headers.get("user-agent") });
+  if (!outcome.recorded) { const reason = routeReasonForOutcome(outcome.reason); if (reason) logTrackingDiagnostic("click", reason); }
   const destination = outcome.destination ?? null;
   if (isSafeDestination(destination, { origin: cfg.origin, nodeEnv: cfg.nodeEnv })) return NextResponse.redirect(destination, { status: 302, headers: HEADERS });
   // A valid signature but no usable stored destination (row removed, subject unknown): send the visitor to the shop's home page, never anywhere else.
