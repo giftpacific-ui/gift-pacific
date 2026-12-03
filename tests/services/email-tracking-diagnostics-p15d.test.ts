@@ -170,7 +170,7 @@ test("transactional e-mail is never touched and never logged", async () => {
 });
 
 test("every PREPARE reason in the closed list is covered by a test above", () => {
-  const covered = ["secret_missing", "secret_weak", "secret_reused", "base_url_invalid", "campaign_recipient_missing", "campaign_missing", "recovery_email_missing", "utm_slug_missing", "tracked_message_insert_failed", "tracked_link_insert_failed"];
+  const covered = ["secret_missing", "secret_weak", "secret_reused", "base_url_invalid", "campaign_recipient_missing", "campaign_missing", "recovery_email_missing", "utm_slug_missing", "tracked_message_insert_failed", "tracked_link_insert_failed", "no_trackable_links"];
   assert.deepEqual([...PREPARE_REASONS].sort(), covered.sort());
   const src = readFileSync(path.join(process.cwd(), "src/server/services/email-tracking.service.ts"), "utf8");
   for (const r of PREPARE_REASONS) if (!r.startsWith("secret_")) assert.ok(src.includes(`"${r}"`), `${r} is emitted by prepareTrackedMessage`);

@@ -116,6 +116,24 @@ export type LinkVerdict =
   | { track: true; kind: "LINK" | "RECOVERY"; url: URL }
   | { track: false; reason: "invalid" | "scheme" | "external" | "credentials" | "unsubscribe" | "tracking" | "recovery_not_allowed" | "sensitive_path" | "sensitive_query" | "placeholder" };
 
+/**
+ * P15e: the configured store origin, and the ONE alternative spelling of it that is accepted: the same host with a leading "www." added or removed (and an optional
+ * trailing dot), same scheme (https) and same port. `https://www.shop.test/x` is the same site as `https://shop.test/x`. Nothing else is: not another subdomain, not a
+ * look-alike (`shop.test.evil.org`, `wwwshop.test`), not another port, not http. The URL is returned re-pointed at the CONFIGURED origin (path, query and fragment intact),
+ * so everything stored and everything redirected to is on the configured origin and still passes the strict `isSafeDestination` check unchanged.
+ */
+function toConfiguredOrigin(u: URL, origin: string): URL | null {
+  let o: URL;
+  try { o = new URL(origin); } catch { return null; }
+  if (o.protocol !== "https:" || u.protocol !== "https:" || u.port !== o.port) return null;
+  const host = u.hostname.toLowerCase().replace(/\.$/, "");
+  const own = o.hostname.toLowerCase();
+  if (!(host === own || host === `www.${own}` || `www.${host}` === own)) return null;
+  const c = new URL(u.href);
+  c.hostname = o.hostname; c.port = o.port;
+  return c.origin === o.origin ? c : null; // set on a copy: a path such as //evil.org can never be re-read as a host
+}
+
 /** Decides whether ONE href may be wrapped / tagged. `recoveryKind` is set for a P13/P14 reminder and allows exactly that reminder's own recovery path. */
 export function classifyLink(rawHref: string, ctx: { origin: string; nodeEnv: string | undefined; recoveryKind?: RecoveryKind | null }): LinkVerdict {
   const href = rawHref.trim();
@@ -123,9 +141,23 @@ export function classifyLink(rawHref: string, ctx: { origin: string; nodeEnv: st
   if (href.includes("{{") || href.includes("}}")) return { track: false, reason: "placeholder" };
   if (/^(?:mailto:|tel:|sms:|javascript:|data:|#)/i.test(href)) return { track: false, reason: "scheme" };
   let u: URL;
-  try { u = new URL(href); } catch { return { track: false, reason: "invalid" }; }
+  try {
+    // P15e: a root-relative ("/products/x") or protocol-relative ("//shop.test/x") href is resolved against the configured origin; whatever it resolves to is then judged
+    // like any other URL (so "//evil.org/x" and "/\\evil.org" resolve to another host and stay external). A path without a leading slash ("x/y", "../x") is ambiguous: invalid.
+    if (href.startsWith("/")) {
+      if (href.includes("\\")) return { track: false, reason: "invalid" };
+      u = new URL(href, ctx.origin);
+    } else u = new URL(href);
+  } catch { return { track: false, reason: "invalid" }; }
   if (u.protocol !== "https:" && !(u.protocol === "http:" && ctx.nodeEnv !== "production")) return { track: false, reason: "scheme" };
-  if (u.origin !== ctx.origin) return { track: false, reason: "external" };
+  if (u.origin !== ctx.origin) {
+    const sameSite = toConfiguredOrigin(u, ctx.origin);
+    if (!sameSite) return { track: false, reason: "external" };
+    if (u.username || u.password) return { track: false, reason: "credentials" };
+    // A recovery link is only ever tracked exactly as it was issued (on the configured origin); a spelling variant of it is left alone, as before.
+    if (u.pathname.startsWith(RECOVERY_LINK_PREFIX) || u.pathname.startsWith(CHECKOUT_RECOVERY_LINK_PREFIX)) return { track: false, reason: "external" };
+    u = sameSite;
+  }
   if (u.username || u.password) return { track: false, reason: "credentials" };
   if (u.pathname.startsWith(UNSUBSCRIBE_ROUTE_PREFIX)) return { track: false, reason: "unsubscribe" };
   if (u.pathname.startsWith("/api/email/t/")) return { track: false, reason: "tracking" };

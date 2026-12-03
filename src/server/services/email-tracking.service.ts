@@ -10,7 +10,7 @@ import {
   readTrackingConfig, recoveryScope, rewriteAnchors, rewriteTextUrls, trackingUrl, utmContentOf, type RecoveryKind, type TrackingSubject,
 } from "@/lib/email/tracking";
 import { logServerWarning } from "@/lib/logger";
-import { logTrackingDiagnostic, safeDbErrorCodes } from "@/lib/email/tracking-diagnostics";
+import { LINK_REASONS, logTrackingDiagnostic, safeDbErrorCodes } from "@/lib/email/tracking-diagnostics";
 
 type Db = typeof prisma;
 type Env = Record<string, string | undefined>;
@@ -64,7 +64,7 @@ export async function prepareTrackedMessage(job: { id: string; kind: string; tex
     if (!isCampaign && !isRecovery) return null; // transactional e-mail is never touched
 
     // P15d: every early exit below says why (fixed code only; see lib/email/tracking-diagnostics.ts). Behaviour is unchanged.
-    const diag = (code: Parameters<typeof logTrackingDiagnostic>[1], error?: unknown) => { logTrackingDiagnostic("prepare", code, { jobId: job.id, jobKind: job.kind, ...(error !== undefined ? { error } : {}) }); };
+    const diag = (code: Parameters<typeof logTrackingDiagnostic>[1], error?: unknown, links?: { anchors: number; excluded: Partial<Record<(typeof LINK_REASONS)[number], number>> }) => { logTrackingDiagnostic("prepare", code, { jobId: job.id, jobKind: job.kind, ...(error !== undefined ? { error } : {}), ...(links ?? {}) }); };
     const base = readUnsubscribeBaseUrl(env);
     if (!base.ok) { diag("base_url_invalid"); return null; }
     const cfg = readTrackingConfig(env);
@@ -109,9 +109,11 @@ export async function prepareTrackedMessage(job: { id: string; kind: string; tex
     // 1. Collect the eligible links of the HTML body (the unit of tracking).
     type Found = { href: string; kind: "LINK" | "RECOVERY"; hash: string; destination: string };
     const found = new Map<string, Found>();
+    const excluded: Partial<Record<(typeof LINK_REASONS)[number], number>> = {}; // P15e: counts per fixed reason, for the "no trackable links" diagnostic; never a URL
+    let tallying = false;
     const inspect = (rawHref: string): Found | null => {
       const v = classifyLink(rawHref, ctx);
-      if (!v.track) return null;
+      if (!v.track) { if (tallying) excluded[v.reason] = (excluded[v.reason] ?? 0) + 1; return null; }
       const hash = destinationHashOf(v.url.href);
       // Every tracked store link, a recovery link included, carries the fixed utm set (never over an existing one). A recovery link's path and signed token are
       // untouched; the recovery routes forward exactly this allowlisted query to the page they already redirect to (see readRecoveryUtm).
@@ -119,7 +121,9 @@ export async function prepareTrackedMessage(job: { id: string; kind: string; tex
       return { href: rawHref, kind: v.kind, hash, destination };
     };
     const html = job.html ?? null;
-    if (html) rewriteAnchors(html, (href) => { const f = inspect(href); if (f) found.set(f.hash, f); return null; });
+    let anchors = 0;
+    if (html) { tallying = true; rewriteAnchors(html, (href) => { anchors++; const f = inspect(href); if (f) found.set(f.hash, f); return null; }); tallying = false; }
+    if (html && clicksOn && found.size === 0) diag("no_trackable_links", undefined, { anchors, excluded });
 
     // 2. Persist the links (best effort) and read their ids back. Only links with a persisted row are ever wrapped.
     const linkIds = new Map<string, string>();
