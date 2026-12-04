@@ -2,6 +2,12 @@
 
 Newest first. Earlier phases (P1–P7.2) are described in `HANDOFF_GIFTPACIFIC.md`.
 
+## P16C — Vercel Function trace: exclude local Sharp payload (measurement pending)
+- The supplied Windows `.next` trace showed Sharp and its platform-specific `@img/sharp-*` binary in `next-server.js.nft.json`; Sharp was not present in the individual app route NFT traces. No application source imports Sharp directly.
+- Added `outputFileTracingExcludes` for both all app routes (`/*`) and the separate Next production-server trace (`next-server`), excluding Sharp and its `@img` binaries/colour package across root `node_modules` symlinks and pnpm virtual-store paths. This targets Vercel Function packaging only; dependencies remain installed for local/self-hosted Next.js.
+- No route, database, schema, migration, SMTP, Cloudinary, courier, email, P13/P14 or analytics behaviour was intentionally changed.
+- **Not yet verified:** no Linux/Vercel build was available in this environment. The actual Function-size reduction and Vercel image optimization smoke test must be confirmed after deployment. If Vercel's build still includes Sharp, revert the exclusion rather than adding broader guesses.
+
 ## P15e — click-tracking fix: store links in other spellings were silently left untracked (live success NOT verified)
 - Live evidence (production, after P15d): secret valid, base URL https://giftpacific.com, opens + clicks on, tables available; 4 tracked messages, 0 tracked links, 3 opens, 0 clicks.
 - Proven: with links on the exact configured origin the campaign gets its EmailTrackedLink rows (insert + message association work). `classifyLink` compared the origin byte for byte and parsed absolute URLs only, so the SAME store links as `https://www.giftpacific.com/...`, `/products/x`, `//giftpacific.com/...` or `giftpacific.com./...` were classified "external"/"invalid" with no log line: 0 link rows, pixel still added, exactly the live signature. NOT proven: which spelling the stored Royal Elegance template contains (its HTML was not available).

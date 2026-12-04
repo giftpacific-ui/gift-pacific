@@ -16,9 +16,40 @@ const securityHeaders = [
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
 ];
 
+const vercelSharpTraceExcludes = [
+  // Root node_modules links.
+  "./node_modules/sharp/*",
+  "./node_modules/sharp/**/*",
+  "./node_modules/@img/sharp-*/*",
+  "./node_modules/@img/sharp-*/**/*",
+  "./node_modules/@img/colour/*",
+  "./node_modules/@img/colour/**/*",
+  // pnpm virtual store and its top-level links (include direct files and nested files).
+  "./node_modules/.pnpm/**/node_modules/sharp/*",
+  "./node_modules/.pnpm/**/node_modules/sharp/**/*",
+  "./node_modules/.pnpm/**/node_modules/@img/sharp-*/*",
+  "./node_modules/.pnpm/**/node_modules/@img/sharp-*/**/*",
+  "./node_modules/.pnpm/**/node_modules/@img/colour/*",
+  "./node_modules/.pnpm/**/node_modules/@img/colour/**/*",
+];
+
 const nextConfig: NextConfig = {
   // Don't advertise the framework ("X-Powered-By: Next.js"): no functional effect, slightly less fingerprinting.
   poweredByHeader: false,
+  /**
+   * Vercel performs Next.js Image Optimization outside the application Function runtime.
+   * Sharp is only present in the framework's next-server trace (not in the app route traces
+   * supplied for this build). Exclude its pnpm-store copies from Vercel Function packaging.
+   * Keep the dependency installed in the project for local development. A self-hosted production
+   * deployment that relies on the traced Next.js optimizer must not use this Vercel-only exclusion.
+   *
+   * Next.js has a separate production-server trace, so both the all-routes key and `next-server`
+   * key are required. Paths cover public symlinks and pnpm virtual-store entries.
+   */
+  outputFileTracingExcludes: {
+    "/*": vercelSharpTraceExcludes,
+    "next-server": vercelSharpTraceExcludes,
+  },
   async rewrites() {
     // /sitemap.xml is what robots.txt advertises; see src/app/sitemap-index/route.ts.
     return { beforeFiles: [{ source: "/sitemap.xml", destination: "/sitemap-index" }], afterFiles: [], fallback: [] };
